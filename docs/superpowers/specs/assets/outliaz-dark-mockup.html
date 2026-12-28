@@ -1,0 +1,1696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Outliaz OS — Agency Outbound Workspace</title>
+  <meta name="description" content="Spacious dark-mode outbound workspace for agency teams." />
+  <style>
+    :root {
+      --bg-canvas: #08080a;
+      --bg-nav: rgba(10, 10, 13, 0.82);
+      --bg-surface: #111115;
+      --bg-surface-2: #16161c;
+      --bg-well: #0b0b0e;
+      --bg-hover: #191920;
+
+      --border-hairline: rgba(255, 255, 255, 0.065);
+      --border-default: rgba(255, 255, 255, 0.095);
+      --border-strong: rgba(255, 255, 255, 0.16);
+
+      --text-primary: #f7f7f8;
+      --text-secondary: #a8a8b3;
+      --text-muted: #6e6e7a;
+
+      --accent: #ff5028;
+      --accent-soft: rgba(255, 80, 40, 0.12);
+      --accent-glow: rgba(255, 80, 40, 0.22);
+
+      --primary-bg: #f7f7f8;
+      --primary-fg: #09090b;
+      --primary-hover: #e5e5e8;
+
+      --ok: #34d399;
+      --warn: #f59e0b;
+      --info: #38bdf8;
+      --danger: #f87171;
+
+      --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.055), 0 1px 2px rgba(0, 0, 0, 0.45), 0 14px 36px -16px rgba(0, 0, 0, 0.65);
+      --shadow-modal: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 32px 80px -12px rgba(0, 0, 0, 0.85);
+      --shadow-btn: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.35);
+
+      --radius-sm: 7px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --radius-xl: 18px;
+
+      --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background-color: var(--bg-canvas);
+      background-image:
+        radial-gradient(ellipse 80% 38% at 50% -12%, rgba(255, 80, 40, 0.055), transparent 65%),
+        radial-gradient(ellipse 60% 30% at 50% 0%, rgba(255, 255, 255, 0.025), transparent 70%);
+      background-attachment: fixed;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      background: none;
+      border: none;
+    }
+
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+    .mono { font-family: var(--font-mono); }
+    .hidden { display: none !important; }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+
+    /* Minimalist Top Navigation */
+    .topnav {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      height: 68px;
+      background: var(--bg-nav);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .topnav-inner {
+      max-width: 1240px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 40px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .wordmark {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .wordmark-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent-glow);
+    }
+
+    .ws-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--border-default);
+    }
+
+    .ws-name {
+      font-size: 13.5px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .nav-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 100%;
+    }
+
+    .nav-tab {
+      position: relative;
+      height: 100%;
+      padding: 0 16px;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 14px;
+      font-weight: 450;
+      color: var(--text-secondary);
+      transition: color 0.15s ease;
+    }
+
+    .nav-tab:hover {
+      color: var(--text-primary);
+    }
+
+    .nav-tab.active {
+      color: var(--text-primary);
+      font-weight: 550;
+    }
+
+    .nav-tab.active::after {
+      content: "";
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: -1px;
+      height: 2px;
+      border-radius: 2px 2px 0 0;
+      background: var(--accent);
+    }
+
+    .tab-pill {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .topnav-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .delivery-pill {
+      height: 34px;
+      padding: 0 13px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      box-shadow: var(--shadow-btn);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .delivery-pill:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .cmd-btn {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      color: var(--text-muted);
+      font-size: 12.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .cmd-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 5px;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-default);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .seat-stack {
+      display: flex;
+      align-items: center;
+    }
+
+    .seat-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, #22222a 0%, #15151a 100%);
+      border: 1.5px solid var(--bg-canvas);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: grid;
+      place-items: center;
+      margin-left: -6px;
+    }
+
+    .seat-avatar:first-child { margin-left: 0; }
+
+    /* Main Spacious Canvas */
+    .canvas {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 48px 40px 80px;
+      display: flex;
+      flex-direction: column;
+      gap: 36px;
+    }
+
+    /* Hero Header */
+    .page-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .page-head h1 {
+      margin: 0;
+      font-size: 30px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      line-height: 1.2;
+      color: var(--text-primary);
+    }
+
+    .page-head p {
+      margin: 10px 0 0;
+      font-size: 15px;
+      color: var(--text-secondary);
+      max-width: 560px;
+    }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .btn {
+      height: 40px;
+      padding: 0 18px;
+      border-radius: var(--radius-md);
+      font-size: 14px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.16s ease;
+    }
+
+    .btn:active {
+      transform: translateY(1px);
+    }
+
+    .btn-secondary {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      color: var(--text-primary);
+      box-shadow: var(--shadow-btn);
+    }
+
+    .btn-secondary:hover {
+      background: var(--bg-surface-2);
+      border-color: var(--border-strong);
+    }
+
+    .btn-primary {
+      background: var(--primary-bg);
+      color: var(--primary-fg);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 20px -8px rgba(255, 255, 255, 0.2);
+    }
+
+    .btn-primary:hover {
+      background: var(--primary-hover);
+    }
+
+    .btn-accent {
+      background: var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 8px 24px -8px rgba(255, 80, 40, 0.5);
+    }
+
+    .btn-accent:hover {
+      filter: brightness(1.06);
+    }
+
+    /* Calm Metrics Strip */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 20px;
+    }
+
+    .metric-card {
+      background: linear-gradient(180deg, #141419 0%, #101014 100%);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      padding: 22px 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .metric-label {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .metric-value {
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+      color: var(--text-primary);
+    }
+
+    .metric-sub {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    /* Stage Filter Bar */
+    .filter-block {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .stage-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+
+    .stage-pill {
+      height: 36px;
+      padding: 0 15px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-secondary);
+      font-size: 13px;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.15s ease;
+    }
+
+    .stage-pill:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .stage-pill.active {
+      background: var(--primary-bg);
+      border-color: var(--primary-bg);
+      color: var(--primary-fg);
+      font-weight: 600;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .toolbar-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+    }
+
+    .input, .select, .textarea {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      color: var(--text-primary);
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .input:hover, .select:hover, .textarea:hover {
+      border-color: var(--border-strong);
+    }
+
+    .search-wrap {
+      position: relative;
+      width: 320px;
+      max-width: 100%;
+    }
+
+    .search-wrap .input {
+      width: 100%;
+      height: 40px;
+      padding: 0 40px 0 16px;
+      font-size: 14px;
+    }
+
+    .search-wrap .kbd {
+      position: absolute;
+      right: 11px;
+      top: 10px;
+      pointer-events: none;
+    }
+
+    .select {
+      height: 40px;
+      padding: 0 16px;
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+
+    /* Spacious Prospect List Surface */
+    .surface-card {
+      background: linear-gradient(180deg, #131318 0%, #101014 100%);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+    }
+
+    .table-scroll {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+
+    thead th {
+      padding: 16px 28px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-hairline);
+      background: rgba(255, 255, 255, 0.015);
+      white-space: nowrap;
+    }
+
+    tbody tr {
+      border-bottom: 1px solid var(--border-hairline);
+      cursor: pointer;
+      transition: background 0.14s ease;
+    }
+
+    tbody tr:last-child {
+      border-bottom: none;
+    }
+
+    tbody tr:hover {
+      background: var(--bg-hover);
+    }
+
+    tbody td {
+      padding: 22px 28px;
+      vertical-align: middle;
+    }
+
+    .company-name {
+      font-size: 15px;
+      font-weight: 550;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .meta-sub {
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .stage-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-default);
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .row-arrow {
+      color: var(--text-muted);
+      font-size: 18px;
+      transition: transform 0.15s ease, color 0.15s ease;
+    }
+
+    tbody tr:hover .row-arrow {
+      transform: translateX(3px);
+      color: var(--text-primary);
+    }
+
+    /* Centered Prospect Detail Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(4, 4, 6, 0.76);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 24px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    .modal-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .detail-modal {
+      width: 100%;
+      max-width: 880px;
+      max-height: 88vh;
+      background: linear-gradient(180deg, #15151b 0%, #101014 100%);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-modal);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: translateY(14px) scale(0.985);
+      transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .modal-backdrop.open .detail-modal {
+      transform: translateY(0) scale(1);
+    }
+
+    .modal-header {
+      padding: 28px 36px 24px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .modal-body {
+      padding: 32px 36px;
+      overflow-y: auto;
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 36px;
+    }
+
+    .modal-col {
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    .field-label {
+      font-size: 13px;
+      font-weight: 550;
+      color: var(--text-primary);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .well {
+      background: var(--bg-well);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 16px 18px;
+    }
+
+    .gate-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--border-hairline);
+      font-size: 13.5px;
+    }
+
+    .gate-item:first-child { padding-top: 0; }
+    .gate-item:last-child { border-bottom: none; padding-bottom: 0; }
+
+    .chip-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chip {
+      padding: 7px 13px;
+      border-radius: 999px;
+      background: var(--bg-well);
+      border: 1px solid var(--border-default);
+      font-size: 13px;
+      color: var(--text-secondary);
+      transition: all 0.15s ease;
+    }
+
+    .chip:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .chip.active {
+      background: var(--primary-bg);
+      border-color: var(--primary-bg);
+      color: var(--primary-fg);
+      font-weight: 550;
+    }
+
+    .textarea {
+      width: 100%;
+      padding: 14px 16px;
+      font-size: 14px;
+      line-height: 1.65;
+      background: var(--bg-well);
+      resize: vertical;
+    }
+
+    .modal-footer {
+      padding: 20px 36px;
+      border-top: 1px solid var(--border-hairline);
+      background: rgba(8, 8, 10, 0.65);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .close-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-default);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      display: grid;
+      place-items: center;
+      font-size: 15px;
+      transition: all 0.15s ease;
+    }
+
+    .close-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    /* Secondary Views (Inbox, Sequences, Sourcing) */
+    .split-2 {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 28px;
+      align-items: start;
+    }
+
+    .split-wide {
+      display: grid;
+      grid-template-columns: 1.6fr 1fr;
+      gap: 28px;
+      align-items: start;
+    }
+
+    .panel-pad {
+      padding: 28px 32px;
+    }
+
+    .thread-row {
+      padding: 20px 24px;
+      border-bottom: 1px solid var(--border-hairline);
+      cursor: pointer;
+      transition: background 0.14s ease;
+    }
+
+    .thread-row:last-child { border-bottom: none; }
+    .thread-row:hover { background: var(--bg-hover); }
+    .thread-row.active { background: var(--bg-surface-2); }
+
+    .step-item {
+      padding: 22px 0;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 24px;
+    }
+
+    .step-item:last-child { border-bottom: none; padding-bottom: 0; }
+
+    .dropzone {
+      padding: 48px 32px;
+      border-radius: var(--radius-lg);
+      border: 1.5px dashed var(--border-strong);
+      background: var(--bg-well);
+      text-align: center;
+    }
+
+    /* Command Palette */
+    .cmd-box {
+      width: 100%;
+      max-width: 540px;
+      background: linear-gradient(180deg, #16161d 0%, #111115 100%);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-modal);
+      overflow: hidden;
+    }
+
+    .cmd-item {
+      width: 100%;
+      padding: 13px 18px;
+      border-radius: var(--radius-md);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      color: var(--text-primary);
+      text-align: left;
+      transition: background 0.12s ease;
+    }
+
+    .cmd-item:hover {
+      background: var(--bg-hover);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 28px;
+      right: 28px;
+      z-index: 80;
+      padding: 13px 20px;
+      border-radius: var(--radius-md);
+      background: var(--primary-bg);
+      color: var(--primary-fg);
+      font-size: 13.5px;
+      font-weight: 550;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+      display: none;
+    }
+
+    @media (max-width: 960px) {
+      .topnav-inner { padding: 0 20px; }
+      .ws-divider, .ws-name, .seat-stack, .cmd-btn { display: none; }
+      .canvas { padding: 32px 20px 64px; gap: 28px; }
+      .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+      .modal-body, .split-2, .split-wide { grid-template-columns: 1fr; }
+      .modal-header, .modal-body, .modal-footer { padding-left: 22px; padding-right: 22px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Minimalist Horizontal Top Navigation -->
+  <header class="topnav">
+    <div class="topnav-inner">
+      <div class="brand">
+        <span class="wordmark">
+          <span class="wordmark-dot"></span>
+          outliaz
+        </span>
+        <span class="ws-divider"></span>
+        <span class="ws-name">Acme Studio · 5 seats</span>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Main navigation">
+        <button id="tab-prospects" onclick="switchView('prospects')" data-nav="prospects" class="nav-tab active">
+          <span>Prospects</span>
+        </button>
+        <button id="tab-inbox" onclick="switchView('inbox')" data-nav="inbox" class="nav-tab">
+          <span>Inbox</span>
+          <span class="tab-pill tabular">3</span>
+        </button>
+        <button id="tab-sequences" onclick="switchView('sequences')" data-nav="sequences" class="nav-tab">
+          <span>Sequences</span>
+        </button>
+        <button id="tab-sourcing" onclick="switchView('sourcing')" data-nav="sourcing" class="nav-tab">
+          <span>Sourcing</span>
+        </button>
+      </nav>
+
+      <div class="topnav-right">
+        <button id="deliveryToggle" onclick="toggleDelivery()" class="delivery-pill" title="Toggle workspace sending">
+          <span id="deliveryDot" class="status-dot" style="background:var(--ok)"></span>
+          <span id="deliveryLabel">Sending Active</span>
+        </button>
+        <button id="cmdTrigger" onclick="openCmd()" class="cmd-btn">
+          <span>Quick jump</span>
+          <span class="kbd">⌘K</span>
+        </button>
+        <div class="seat-stack" title="Active team: Sam, Amelia, Noah">
+          <span class="seat-avatar">S</span>
+          <span class="seat-avatar">A</span>
+          <span class="seat-avatar">N</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Spacious Full-Bleed Canvas -->
+  <main class="canvas">
+    <!-- Page Header -->
+    <div class="page-head">
+      <div>
+        <h1 id="pageTitle">Prospects</h1>
+        <p id="pageSubtitle">Research accounts, verify fit before outreach, and move qualified companies into sequences.</p>
+      </div>
+      <div class="actions">
+        <button id="importListBtn" onclick="switchView('sourcing')" class="btn btn-secondary">Import list</button>
+        <button id="addProspectBtn" onclick="addSampleProspect()" class="btn btn-accent">+ New prospect</button>
+      </div>
+    </div>
+
+    <!-- VIEW 1: PROSPECTS -->
+    <section id="view-prospects" style="display:flex;flex-direction:column;gap:32px;">
+      <!-- Calm Team Metrics -->
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <span class="metric-label">Active pipeline</span>
+          <span id="metricActive" class="metric-value tabular">7</span>
+          <span class="metric-sub">Across 3 team seats</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Ready for outreach</span>
+          <span id="metricReady" class="metric-value tabular">4</span>
+          <span class="metric-sub">Passed research & fit checks</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Replies waiting</span>
+          <span class="metric-value tabular" style="color:var(--accent)">3</span>
+          <span class="metric-sub">Follow-ups auto-paused</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Meetings booked</span>
+          <span class="metric-value tabular">1</span>
+          <span class="metric-sub">This week · 33% reply rate</span>
+        </div>
+      </div>
+
+      <!-- Stage Pills & Search -->
+      <div class="filter-block">
+        <div id="stageStrip" class="stage-strip"></div>
+
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <div class="search-wrap">
+              <input id="searchInput" oninput="renderProspects()" type="text" class="input" placeholder="Search company, domain, or contact..." />
+              <span class="kbd">/</span>
+            </div>
+            <select id="ownerFilter" onchange="renderProspects()" class="select">
+              <option value="ALL">All team members</option>
+              <option value="Sam">Sam (Owner)</option>
+              <option value="Amelia">Amelia (Admin)</option>
+              <option value="Noah">Noah (Member)</option>
+            </select>
+            <select id="readinessFilter" onchange="renderProspects()" class="select">
+              <option value="ALL">All readiness states</option>
+              <option value="READY">Ready for outreach</option>
+              <option value="NEEDS_WORK">Needs research or contact</option>
+            </select>
+            <button onclick="resetFilters()" style="font-size:13.5px;color:var(--text-muted);padding:0 10px;">Reset</button>
+          </div>
+          <span id="listCount" class="tabular" style="font-size:13.5px;color:var(--text-muted);">8 companies</span>
+        </div>
+      </div>
+
+      <!-- Spacious 4-Column Prospect List -->
+      <div class="surface-card">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Company</th>
+                <th>Business & Fit</th>
+                <th>Stage & Readiness</th>
+                <th>Owner & Next Step</th>
+              </tr>
+            </thead>
+            <tbody id="prospectRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: REPLY INBOX -->
+    <section id="view-inbox" class="hidden">
+      <div class="split-2">
+        <div class="surface-card" id="inboxList"></div>
+        <div class="surface-card panel-pad" id="inboxDetail" style="display:flex;flex-direction:column;gap:28px;"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: SEQUENCES & OFFERS -->
+    <section id="view-sequences" class="hidden">
+      <div class="split-wide">
+        <div class="surface-card panel-pad">
+          <div style="padding-bottom:24px;border-bottom:1px solid var(--border-hairline);display:flex;justify-content:space-between;align-items:flex-start;gap:20px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span class="status-dot" style="background:var(--ok)"></span>
+                <span style="font-size:18px;font-weight:600;letter-spacing:-0.015em;">Website & Enquiry Measurement</span>
+              </div>
+              <p style="margin:8px 0 0;font-size:14px;color:var(--text-secondary);">Active 3-step sequence · Automatically pauses the moment a prospect replies or bounces.</p>
+            </div>
+            <span class="stage-badge tabular">27 enrolled</span>
+          </div>
+
+          <div>
+            <div class="step-item">
+              <div>
+                <div style="font-size:15px;font-weight:550;">Step 1 · Day 0 — Evidence-led opener</div>
+                <div style="font-size:13.5px;color:var(--text-secondary);margin-top:6px;">Subject: Quick question on {{company}}'s enquiry flow</div>
+                <p style="margin:8px 0 0;font-size:13.5px;color:var(--text-muted);">Pairs your manual research note with the selected offer. Only qualified prospects with a verified contact can enter.</p>
+              </div>
+              <span class="tabular" style="font-size:13.5px;color:var(--ok);white-space:nowrap;">14% reply rate</span>
+            </div>
+
+            <div class="step-item">
+              <div>
+                <div style="font-size:15px;font-weight:550;">Step 2 · +3 business days — Scope check</div>
+                <div style="font-size:13.5px;color:var(--text-secondary);margin-top:6px;">Subject: Re: Quick question on {{company}}'s enquiry flow</div>
+                <p style="margin:8px 0 0;font-size:13.5px;color:var(--text-muted);">Replies in the same email thread. Skipped automatically if the prospect has already responded.</p>
+              </div>
+              <span class="tabular" style="font-size:13.5px;color:var(--text-secondary);white-space:nowrap;">9% reply rate</span>
+            </div>
+
+            <div class="step-item">
+              <div>
+                <div style="font-size:15px;font-weight:550;">Step 3 · +7 business days — Polite close-out</div>
+                <div style="font-size:13.5px;color:var(--text-secondary);margin-top:6px;">Subject: Re: Quick question on {{company}}'s enquiry flow</div>
+              </div>
+              <span class="tabular" style="font-size:13.5px;color:var(--text-secondary);white-space:nowrap;">4% reply rate</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="surface-card panel-pad" style="display:flex;flex-direction:column;gap:24px;">
+          <div>
+            <div style="font-size:17px;font-weight:600;letter-spacing:-0.015em;">Agency Offers</div>
+            <p style="margin:6px 0 0;font-size:13.5px;color:var(--text-muted);">Reusable service scopes linked to your prospect opportunities.</p>
+          </div>
+
+          <div class="well" style="display:flex;flex-direction:column;gap:12px;">
+            <div style="font-size:15px;font-weight:550;">Website & Enquiry Measurement</div>
+            <p style="margin:0;font-size:13.5px;color:var(--text-secondary);">Audit the current enquiry journey, redesign key service pages, and set up reliable conversion tracking.</p>
+            <div class="chip-group" style="padding-top:4px;">
+              <span class="stage-badge" style="font-size:12px;">Website redesign</span>
+              <span class="stage-badge" style="font-size:12px;">Conversion optimization</span>
+            </div>
+          </div>
+
+          <div class="well" style="display:flex;flex-direction:column;gap:12px;">
+            <div style="font-size:15px;font-weight:550;">Online Booking & Intake Setup</div>
+            <p style="margin:0;font-size:13.5px;color:var(--text-secondary);">Replace PDF and mailto forms with direct appointment scheduling and automated lead capture.</p>
+            <div class="chip-group" style="padding-top:4px;">
+              <span class="stage-badge" style="font-size:12px;">Online booking</span>
+              <span class="stage-badge" style="font-size:12px;">Lead capture</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: SOURCING -->
+    <section id="view-sourcing" class="hidden">
+      <div class="split-wide">
+        <div class="surface-card panel-pad" style="display:flex;flex-direction:column;gap:28px;">
+          <div>
+            <div style="font-size:18px;font-weight:600;letter-spacing:-0.015em;">Import Lead List</div>
+            <p style="margin:6px 0 0;font-size:14px;color:var(--text-secondary);">Upload a CSV or JSON export, map your columns, and automatically skip existing duplicates.</p>
+          </div>
+
+          <div class="dropzone">
+            <div style="font-size:16px;font-weight:550;">Drop your CSV or JSON export here</div>
+            <p style="margin:10px auto 22px;max-width:440px;font-size:14px;color:var(--text-muted);">
+              Imported companies always start at <strong>New</strong> so your team verifies real fit before anyone is contacted.
+            </p>
+            <button onclick="showToast('Import mapper opened')" class="btn btn-primary">Choose file to import</button>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding-top:8px;border-top:1px solid var(--border-hairline);font-size:13.5px;">
+            <span style="color:var(--text-secondary);">Recent import: <strong style="color:var(--text-primary);font-weight:550;">uk-dental-clinics.json</strong></span>
+            <span class="tabular" style="color:var(--ok);">184 added · 12 duplicates skipped · 4 skipped</span>
+          </div>
+        </div>
+
+        <div class="surface-card panel-pad" style="display:flex;flex-direction:column;gap:22px;">
+          <div style="font-size:17px;font-weight:600;letter-spacing:-0.015em;">Connected Sources</div>
+
+          <div class="well" style="display:flex;justify-content:space-between;align-items:center;gap:16px;">
+            <div>
+              <div style="font-size:14.5px;font-weight:550;">Apify Scrapers</div>
+              <div style="font-size:13px;color:var(--text-muted);margin-top:3px;">Google Maps & contact extraction</div>
+            </div>
+            <span class="stage-badge"><span class="status-dot" style="background:var(--info)"></span>Connected</span>
+          </div>
+
+          <div class="well" style="display:flex;justify-content:space-between;align-items:center;gap:16px;">
+            <div>
+              <div style="font-size:14.5px;font-weight:550;">Inbound Lead Webhook</div>
+              <div style="font-size:13px;color:var(--text-muted);margin-top:3px;">Push leads from external forms or tools</div>
+            </div>
+            <span class="stage-badge"><span class="status-dot" style="background:var(--ok)"></span>Ready</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Centered Spacious Prospect Detail Modal -->
+  <div id="detailBackdrop" onclick="if(event.target===this)closeDetail()" class="modal-backdrop">
+    <div id="detailModal" class="detail-modal" role="dialog" aria-modal="true" aria-label="Prospect details"></div>
+  </div>
+
+  <!-- Quick Jump Command Palette -->
+  <div id="cmdBackdrop" onclick="if(event.target===this)closeCmd()" class="modal-backdrop" style="align-items:flex-start;padding-top:100px;">
+    <div class="cmd-box">
+      <div style="padding:16px 20px;border-bottom:1px solid var(--border-hairline);display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:13.5px;color:var(--text-muted);">Jump to workspace view or action</span>
+        <button onclick="closeCmd()" class="kbd">Esc</button>
+      </div>
+      <div style="padding:10px;display:flex;flex-direction:column;gap:4px;">
+        <button onclick="switchView('prospects');closeCmd()" class="cmd-item"><span>Prospects</span><span class="kbd">G P</span></button>
+        <button onclick="switchView('inbox');closeCmd()" class="cmd-item"><span>Reply Inbox (3 waiting)</span><span class="kbd">G I</span></button>
+        <button onclick="switchView('sequences');closeCmd()" class="cmd-item"><span>Sequences & Offers</span><span class="kbd">G S</span></button>
+        <button onclick="switchView('sourcing');closeCmd()" class="cmd-item"><span>Import & Lead Sources</span><span class="kbd">G U</span></button>
+        <button onclick="toggleDelivery();closeCmd()" class="cmd-item"><span style="color:var(--accent);">Pause / Resume Workspace Sending</span><span class="kbd">⌘⇧S</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const STAGES = [
+      { id: "ALL", label: "All" },
+      { id: "NEW", label: "New" },
+      { id: "RESEARCHED", label: "Researched" },
+      { id: "QUALIFIED", label: "Qualified" },
+      { id: "CONTACTED", label: "Contacted" },
+      { id: "FOLLOW_UP", label: "Follow-up" },
+      { id: "REPLIED", label: "Replied" },
+      { id: "MEETING", label: "Meeting" },
+      { id: "PROPOSAL", label: "Proposal" },
+      { id: "WON", label: "Won" },
+      { id: "LOST", label: "Lost" },
+      { id: "DISQUALIFIED", label: "Disqualified" }
+    ];
+
+    const OPPORTUNITIES = [
+      "Outdated website",
+      "Poor mobile experience",
+      "No online booking",
+      "No lead capture",
+      "Weak conversion"
+    ];
+
+    const SUGGESTION_MAP = {
+      "Outdated website": ["Website redesign"],
+      "Poor mobile experience": ["Website redesign", "Conversion optimization"],
+      "No online booking": ["Online booking system"],
+      "No lead capture": ["Lead capture setup"],
+      "Weak conversion": ["Landing page", "Conversion optimization"]
+    };
+
+    const prospects = [
+      {
+        id: "p1", name: "Harper & Vale Dental", domain: "harpervaledental.co.uk", location: "Manchester, UK",
+        industry: "Healthcare", businessType: "Dental Clinic", size: "14 staff",
+        stage: "QUALIFIED", fit: "Strong", priority: "High",
+        contact: "Dr. Claire Harper", role: "Owner", email: "claire@harpervaledental.co.uk",
+        owner: "Sam", nextAction: "Enroll in Clinic Sequence",
+        opportunities: ["Outdated website", "No online booking"],
+        services: ["Website redesign", "Online booking system"],
+        note: "2018 WordPress site; mobile 'Book Checkup' button opens a generic email link with no enquiry tracking."
+      },
+      {
+        id: "p2", name: "Northline Roofing", domain: "northlineroofing.co.uk", location: "Leeds, UK",
+        industry: "Construction & Trades", businessType: "Roofing Contractor", size: "5 staff",
+        stage: "NEW", fit: "Unassessed", priority: "Medium",
+        contact: "Mark Ellison", role: "Managing Director", email: "mark@northlineroofing.co.uk",
+        owner: "Amelia", nextAction: "Review website & add notes",
+        opportunities: [],
+        services: [],
+        note: ""
+      },
+      {
+        id: "p3", name: "Kestrel Legal Partners", domain: "kestrellegal.com", location: "London, UK",
+        industry: "Professional Services", businessType: "Law Firm", size: "34 staff",
+        stage: "REPLIED", fit: "Strong", priority: "High",
+        contact: "Hannah Vane", role: "Marketing Director", email: "h.vane@kestrellegal.com",
+        owner: "Sam", nextAction: "Reply waiting · 22m ago",
+        opportunities: ["Weak conversion", "No lead capture"],
+        services: ["Conversion optimization", "Lead capture setup"],
+        note: "Replied asking for examples of how we scope enquiry attribution for multi-partner practices."
+      },
+      {
+        id: "p4", name: "Solace Physiotherapy", domain: "solacephysio.co.uk", location: "Bristol, UK",
+        industry: "Healthcare", businessType: "Physiotherapy Clinic", size: "9 staff",
+        stage: "RESEARCHED", fit: "Good", priority: "High",
+        contact: "", role: "", email: "",
+        owner: "Noah", nextAction: "Find decision-maker email",
+        opportunities: ["Poor mobile experience", "No online booking"],
+        services: [],
+        note: "3 clinic locations; booking form requires downloading a desktop PDF. Need direct owner email."
+      },
+      {
+        id: "p5", name: "Atelier Nord Interiors", domain: "ateliernord.se", location: "Stockholm, SE",
+        industry: "Creative & Media", businessType: "Design Studio", size: "11 staff",
+        stage: "CONTACTED", fit: "Good", priority: "Medium",
+        contact: "Erik Lindqvist", role: "Founder", email: "erik@ateliernord.se",
+        owner: "Amelia", nextAction: "Follow-up scheduled in 2 days",
+        opportunities: ["Weak conversion"],
+        services: ["Landing page", "Conversion optimization"],
+        note: "Heavy unoptimized portfolio pages with no enquiry capture on case studies."
+      },
+      {
+        id: "p6", name: "Peak HVAC & Mechanical", domain: "peakhvac.us", location: "Austin, US",
+        industry: "Home Services", businessType: "HVAC & Electrical", size: "28 staff",
+        stage: "FOLLOW_UP", fit: "Strong", priority: "High",
+        contact: "Devon Brooks", role: "Operations Director", email: "dbrooks@peakhvac.us",
+        owner: "Sam", nextAction: "Follow-up due today",
+        opportunities: ["No lead capture"],
+        services: ["Lead capture setup", "Conversion optimization"],
+        note: "Emergency quote form fails on mobile Safari while running active paid search ads."
+      },
+      {
+        id: "p7", name: "Vanguard Accounting", domain: "vanguardcpa.co.uk", location: "Birmingham, UK",
+        industry: "Finance & Insurance", businessType: "Accounting Firm", size: "16 staff",
+        stage: "MEETING", fit: "Strong", priority: "High",
+        contact: "Priya Shah", role: "Managing Director", email: "priya@vanguardcpa.co.uk",
+        owner: "Sam", nextAction: "Discovery call · Thu 14:00",
+        opportunities: ["Outdated website", "Weak conversion"],
+        services: ["Website redesign", "Conversion optimization"],
+        note: "Booked a 30-minute discovery call with both directors after the second follow-up."
+      },
+      {
+        id: "p8", name: "Bramble & Co Bakery", domain: "bramblebakery.co.uk", location: "Bath, UK",
+        industry: "Hospitality & Food", businessType: "Café", size: "4 staff",
+        stage: "DISQUALIFIED", fit: "Poor", priority: "Disqualified",
+        contact: "Tom Bramble", role: "Owner", email: "hello@bramblebakery.co.uk",
+        owner: "Noah", nextAction: "Archived · Below project scope",
+        opportunities: ["Outdated website"],
+        services: [],
+        note: "Walk-in retail counter only; website redesign wouldn't generate enough ROI."
+      }
+    ];
+
+    const threads = [
+      {
+        id: "t1", company: "Kestrel Legal Partners", from: "Hannah Vane · h.vane@kestrellegal.com",
+        subject: "Re: Quick question on Kestrel Legal's enquiry flow", time: "22m ago",
+        owner: "Sam", tag: "Interested", dot: "var(--accent)",
+        body: "Hi Sam,\n\nAppreciate the specific note on our practice-area enquiry forms. We're reviewing our intake and analytics ahead of next quarter.\n\nCould you share how you typically scope the measurement piece and rough timelines for a 30-person firm?"
+      },
+      {
+        id: "t2", company: "Vanguard Accounting", from: "Priya Shah · priya@vanguardcpa.co.uk",
+        subject: "Re: Vanguard CPA website & enquiry tracking", time: "3h ago",
+        owner: "Sam", tag: "Meeting booked", dot: "var(--ok)",
+        body: "Thursday at 2:00 PM works well for me and my co-director. I've accepted the calendar invite — looking forward to speaking then."
+      },
+      {
+        id: "t3", company: "Mercer Property Group", from: "Delivery Notice",
+        subject: "Address could not be reached (j.mercer@mercerprop.co.uk)", time: "5h ago",
+        owner: "Amelia", tag: "Bounced", dot: "var(--danger)",
+        body: "This email address returned a permanent delivery bounce.\n\nOutliaz automatically paused the active follow-up sequence and flagged this contact so no further emails are sent."
+      }
+    ];
+
+    let activeView = "prospects";
+    let activeStage = "ALL";
+    let selectedId = null;
+    let selectedThreadId = "t1";
+    let deliveryActive = true;
+
+    function getStageLabel(id) {
+      return (STAGES.find(s => s.id === id) || {}).label || id;
+    }
+
+    function getStageDot(id) {
+      if (["QUALIFIED", "WON"].includes(id)) return "var(--ok)";
+      if (id === "REPLIED") return "var(--accent)";
+      if (["MEETING", "PROPOSAL"].includes(id)) return "var(--info)";
+      if (id === "FOLLOW_UP") return "var(--warn)";
+      if (id === "DISQUALIFIED") return "var(--danger)";
+      return "#71717a";
+    }
+
+    function checkReadiness(p) {
+      const researchMissing = [];
+      if (!p.opportunities.length) researchMissing.push("an opportunity");
+      if (!p.fit || p.fit === "Unassessed") researchMissing.push("a fit rating");
+      if (!p.note || p.note.trim().length < 10) researchMissing.push("a research note");
+
+      const qualMissing = [...researchMissing];
+      if (!["Strong", "Good"].includes(p.fit)) qualMissing.push("Strong or Good fit");
+      if (!p.email || !p.contact) qualMissing.push("a decision-maker email");
+      if (!p.services.length) qualMissing.push("a mapped service");
+
+      return {
+        researchReady: researchMissing.length === 0,
+        researchMissing,
+        outreachReady: qualMissing.length === 0,
+        qualMissing
+      };
+    }
+
+    function renderStageStrip() {
+      const counts = { ALL: prospects.length };
+      STAGES.slice(1).forEach(s => {
+        counts[s.id] = prospects.filter(p => p.stage === s.id).length;
+      });
+
+      document.getElementById("metricActive").textContent = prospects.filter(p => !["WON", "LOST", "DISQUALIFIED"].includes(p.stage)).length;
+      document.getElementById("metricReady").textContent = prospects.filter(p => checkReadiness(p).outreachReady && !["DISQUALIFIED", "LOST"].includes(p.stage)).length;
+
+      document.getElementById("stageStrip").innerHTML = STAGES.map(s => {
+        if (s.id !== "ALL" && counts[s.id] === 0 && !["NEW", "RESEARCHED", "QUALIFIED", "CONTACTED", "REPLIED"].includes(s.id)) {
+          return "";
+        }
+        const active = activeStage === s.id;
+        return `<button onclick="setStage('${s.id}')" class="stage-pill ${active ? 'active' : ''}">
+          <span>${s.label}</span>
+          <span class="tabular" style="opacity:${active ? 0.72 : 0.55};font-size:12px;">${counts[s.id]}</span>
+        </button>`;
+      }).join("");
+    }
+
+    function getFiltered() {
+      const q = (document.getElementById("searchInput")?.value || "").toLowerCase().trim();
+      const owner = document.getElementById("ownerFilter")?.value || "ALL";
+      const ready = document.getElementById("readinessFilter")?.value || "ALL";
+
+      return prospects.filter(p => {
+        if (activeStage !== "ALL" && p.stage !== activeStage) return false;
+        if (owner !== "ALL" && p.owner !== owner) return false;
+        const r = checkReadiness(p);
+        if (ready === "READY" && !r.outreachReady) return false;
+        if (ready === "NEEDS_WORK" && r.outreachReady) return false;
+        if (q && !(`${p.name} ${p.domain} ${p.contact} ${p.businessType} ${p.location}`).toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
+    function renderProspects() {
+      renderStageStrip();
+      const list = getFiltered();
+      document.getElementById("listCount").textContent = `${list.length} ${list.length === 1 ? "company" : "companies"}`;
+
+      document.getElementById("prospectRows").innerHTML = list.map(p => {
+        const r = checkReadiness(p);
+        const subStatus = p.stage === "DISQUALIFIED"
+          ? "Archived"
+          : r.outreachReady
+            ? "Ready for outreach"
+            : `Needs ${r.qualMissing[0]}`;
+
+        return `<tr onclick="openDetail('${p.id}')">
+          <td>
+            <div class="company-name">${p.name}</div>
+            <div class="meta-sub">${p.domain} · ${p.location}</div>
+          </td>
+          <td>
+            <div style="color:var(--text-primary);font-size:14px;">${p.businessType}</div>
+            <div class="meta-sub">${p.size} · ${p.fit} fit</div>
+          </td>
+          <td>
+            <span class="stage-badge">
+              <span class="status-dot" style="background:${getStageDot(p.stage)}"></span>
+              ${getStageLabel(p.stage)}
+            </span>
+            <div class="meta-sub">${subStatus}</div>
+          </td>
+          <td>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:20px;">
+              <div>
+                <div style="color:var(--text-primary);font-size:14px;">${p.nextAction}</div>
+                <div class="meta-sub">${p.owner}${p.contact ? ` · ${p.contact}` : " · Missing contact"}</div>
+              </div>
+              <span class="row-arrow">›</span>
+            </div>
+          </td>
+        </tr>`;
+      }).join("");
+
+      if (selectedId) renderDetailModal();
+    }
+
+    function openDetail(id) {
+      selectedId = id;
+      renderDetailModal();
+      document.getElementById("detailBackdrop").classList.add("open");
+    }
+
+    function closeDetail() {
+      selectedId = null;
+      document.getElementById("detailBackdrop").classList.remove("open");
+    }
+
+    function renderDetailModal() {
+      const p = prospects.find(x => x.id === selectedId);
+      if (!p) return;
+      const r = checkReadiness(p);
+
+      document.getElementById("detailModal").innerHTML = `
+        <div class="modal-header">
+          <div>
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+              <h2 style="margin:0;font-size:22px;font-weight:600;letter-spacing:-0.02em;">${p.name}</h2>
+              <span class="stage-badge">
+                <span class="status-dot" style="background:${getStageDot(p.stage)}"></span>
+                ${getStageLabel(p.stage)}
+              </span>
+            </div>
+            <div style="font-size:13.5px;color:var(--text-muted);margin-top:6px;">
+              ${p.businessType} · ${p.size} · ${p.domain} · ${p.location}
+            </div>
+          </div>
+          <button onclick="closeDetail()" class="close-btn" title="Close (Esc)">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <!-- Left Column: Research & Scope -->
+          <div class="modal-col">
+            <div>
+              <div class="field-label">
+                <span>Observed opportunities</span>
+                <button onclick="suggestServices('${p.id}')" style="font-size:13px;color:var(--accent);font-weight:500;">Suggest services →</button>
+              </div>
+              <div class="chip-group">
+                ${OPPORTUNITIES.map(op => {
+                  const active = p.opportunities.includes(op);
+                  return `<button onclick="toggleOpp('${p.id}', '${op}')" class="chip ${active ? 'active' : ''}">${op}</button>`;
+                }).join("")}
+              </div>
+            </div>
+
+            <div>
+              <div class="field-label"><span>Recommended services</span></div>
+              <div class="chip-group">
+                ${p.services.length
+                  ? p.services.map(s => `<span class="stage-badge">${s}</span>`).join("")
+                  : `<span style="font-size:13.5px;color:var(--text-muted);">Select an opportunity above, then click "Suggest services →".</span>`}
+              </div>
+            </div>
+
+            <div>
+              <div class="field-label"><span>Research note</span></div>
+              <textarea oninput="updateNote('${p.id}', this.value)" rows="4" class="textarea" placeholder="Write what you observed on their site or enquiry flow before qualifying...">${p.note}</textarea>
+            </div>
+          </div>
+
+          <!-- Right Column: Readiness, Contact & Ownership -->
+          <div class="modal-col">
+            <div>
+              <div class="field-label">
+                <span>Outreach readiness</span>
+                <span style="font-size:12.5px;color:${r.outreachReady ? 'var(--ok)' : 'var(--warn)'};">
+                  ${r.outreachReady ? "Ready to enroll" : "Checks pending"}
+                </span>
+              </div>
+              <div class="well">
+                <div class="gate-item">
+                  <span>Research complete</span>
+                  <span style="color:${r.researchReady ? 'var(--ok)' : 'var(--text-muted)'};">${r.researchReady ? "Passed" : `Add ${r.researchMissing[0]}`}</span>
+                </div>
+                <div class="gate-item">
+                  <span>Qualified for outreach</span>
+                  <span style="color:${r.outreachReady ? 'var(--ok)' : 'var(--text-muted)'};">${r.outreachReady ? "Passed" : `Add ${r.qualMissing[0]}`}</span>
+                </div>
+              </div>
+              <div style="display:flex;gap:10px;margin-top:12px;">
+                <button onclick="promote('${p.id}', 'RESEARCHED')" class="btn btn-secondary" style="flex:1;height:36px;font-size:13px;">Mark researched</button>
+                <button onclick="promote('${p.id}', 'QUALIFIED')" class="btn btn-secondary" style="flex:1;height:36px;font-size:13px;">Mark qualified</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="field-label"><span>Decision maker & seat</span></div>
+              <div class="well" style="display:flex;flex-direction:column;gap:14px;">
+                <div>
+                  <div style="font-size:14px;font-weight:550;">${p.contact || "No contact added yet"}</div>
+                  <div style="font-size:13px;color:var(--text-muted);margin-top:2px;">${p.email || "Add a verified email before enrolling"}</div>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;padding-top:12px;border-top:1px solid var(--border-hairline);">
+                  <span style="font-size:13px;color:var(--text-secondary);">Assigned seat</span>
+                  <select onchange="assignSeat('${p.id}', this.value)" class="select" style="height:34px;font-size:13px;">
+                    ${["Sam", "Amelia", "Noah"].map(o => `<option value="${o}" ${p.owner === o ? "selected" : ""}>${o}</option>`).join("")}
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <span style="font-size:13px;color:var(--text-muted);">
+            Fit: <strong style="color:var(--text-primary);font-weight:500;">${p.fit}</strong> · Priority: <strong style="color:var(--text-primary);font-weight:500;">${p.priority}</strong>
+          </span>
+          <div style="display:flex;gap:10px;">
+            <button onclick="closeDetail()" class="btn btn-secondary">Close</button>
+            <button onclick="enroll('${p.id}')" class="btn ${r.outreachReady ? 'btn-accent' : 'btn-secondary'}">Enroll in sequence</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderInbox() {
+      document.getElementById("inboxList").innerHTML = threads.map(t => `
+        <div onclick="selectedThreadId='${t.id}';renderInbox()" class="thread-row ${selectedThreadId === t.id ? 'active' : ''}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+            <span style="font-size:15px;font-weight:550;">${t.company}</span>
+            <span class="tabular" style="font-size:12.5px;color:var(--text-muted);">${t.time}</span>
+          </div>
+          <div style="font-size:13.5px;color:var(--text-secondary);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${t.subject}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;">
+            <span class="stage-badge" style="font-size:12px;"><span class="status-dot" style="background:${t.dot}"></span>${t.tag}</span>
+            <span style="font-size:12.5px;color:var(--text-muted);">Assigned to ${t.owner}</span>
+          </div>
+        </div>
+      `).join("");
+
+      const t = threads.find(x => x.id === selectedThreadId) || threads[0];
+      document.getElementById("inboxDetail").innerHTML = `
+        <div style="padding-bottom:22px;border-bottom:1px solid var(--border-hairline);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:16px;">
+          <div>
+            <h2 style="margin:0;font-size:20px;font-weight:600;letter-spacing:-0.015em;">${t.subject}</h2>
+            <div style="font-size:13.5px;color:var(--text-muted);margin-top:6px;">${t.from}</div>
+          </div>
+          <span class="stage-badge"><span class="status-dot" style="background:var(--warn)"></span>Follow-ups auto-paused</span>
+        </div>
+
+        <div style="font-size:15px;line-height:1.75;color:var(--text-primary);white-space:pre-line;">${t.body}</div>
+
+        <div style="padding-top:22px;border-top:1px solid var(--border-hairline);display:flex;flex-direction:column;gap:14px;">
+          <textarea rows="4" class="textarea" placeholder="Write your reply (${deliveryActive ? 'Sending Active' : 'Workspace Sending Paused'})..."></textarea>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:13px;color:var(--text-muted);">Assigned to ${t.owner}</span>
+            <button onclick="showToast('Reply sent to ' + '${t.company}')" class="btn btn-primary">Send reply</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function switchView(view) {
+      activeView = view;
+      closeDetail();
+      ["prospects", "inbox", "sequences", "sourcing"].forEach(v => {
+        document.getElementById(`view-${v}`).classList.toggle("hidden", v !== view);
+      });
+      document.querySelectorAll(".nav-tab").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.nav === view);
+      });
+      const copy = {
+        prospects: ["Prospects", "Research accounts, verify fit before outreach, and move qualified companies into sequences."],
+        inbox: ["Reply Inbox", "Every prospect reply lands here in real time and automatically pauses active follow-ups."],
+        sequences: ["Sequences & Offers", "Build evidence-led multi-step outreach grounded in your agency's core service offers."],
+        sourcing: ["Sourcing & Imports", "Bring in fresh lead lists with automatic duplicate protection and zero fake research."]
+      };
+      document.getElementById("pageTitle").textContent = copy[view][0];
+      document.getElementById("pageSubtitle").textContent = copy[view][1];
+      if (view === "inbox") renderInbox();
+    }
+
+    function setStage(s) { activeStage = s; renderProspects(); }
+    function resetFilters() {
+      activeStage = "ALL";
+      document.getElementById("searchInput").value = "";
+      document.getElementById("ownerFilter").value = "ALL";
+      document.getElementById("readinessFilter").value = "ALL";
+      renderProspects();
+    }
+
+    function toggleOpp(id, op) {
+      const p = prospects.find(x => x.id === id);
+      if (!p) return;
+      p.opportunities = p.opportunities.includes(op)
+        ? p.opportunities.filter(x => x !== op)
+        : [...p.opportunities, op];
+      if (p.fit === "Unassessed" && p.opportunities.length) p.fit = "Good";
+      renderProspects();
+    }
+
+    function suggestServices(id) {
+      const p = prospects.find(x => x.id === id);
+      if (!p) return;
+      const set = new Set(p.services);
+      p.opportunities.forEach(op => (SUGGESTION_MAP[op] || []).forEach(s => set.add(s)));
+      p.services = [...set];
+      showToast(p.services.length ? `Mapped ${p.services.length} recommended services` : "Select at least one opportunity first");
+      renderProspects();
+    }
+
+    function updateNote(id, val) {
+      const p = prospects.find(x => x.id === id);
+      if (p) p.note = val;
+    }
+
+    function assignSeat(id, owner) {
+      const p = prospects.find(x => x.id === id);
+      if (p) { p.owner = owner; showToast(`Assigned ${p.name} to ${owner}`); renderProspects(); }
+    }
+
+    function promote(id, stage) {
+      const p = prospects.find(x => x.id === id);
+      const r = checkReadiness(p);
+      if (stage === "RESEARCHED" && !r.researchReady) {
+        showToast(`Add ${r.researchMissing[0]} before marking Researched`);
+        return;
+      }
+      if (stage === "QUALIFIED" && !r.outreachReady) {
+        showToast(`Add ${r.qualMissing[0]} before marking Qualified`);
+        return;
+      }
+      p.stage = stage;
+      showToast(`${p.name} moved to ${getStageLabel(stage)}`);
+      renderProspects();
+    }
+
+    function enroll(id) {
+      const p = prospects.find(x => x.id === id);
+      const r = checkReadiness(p);
+      if (!r.outreachReady) {
+        showToast(`Complete qualification first — missing ${r.qualMissing[0]}`);
+        return;
+      }
+      p.stage = "CONTACTED";
+      p.nextAction = deliveryActive ? "Step 1 queued for delivery" : "Queued (sending paused)";
+      showToast(`Enrolled ${p.name} in Website & Enquiry Measurement`);
+      renderProspects();
+    }
+
+    function toggleDelivery() {
+      deliveryActive = !deliveryActive;
+      document.getElementById("deliveryDot").style.background = deliveryActive ? "var(--ok)" : "var(--warn)";
+      document.getElementById("deliveryLabel").textContent = deliveryActive ? "Sending Active" : "Sending Paused";
+      showToast(deliveryActive ? "Workspace email delivery resumed" : "Workspace email delivery paused");
+    }
+
+    function addSampleProspect() {
+      const id = "p" + (prospects.length + 1);
+      prospects.unshift({
+        id, name: "Oakridge Dental Studio", domain: "oakridgedental.co.uk", location: "York, UK",
+        industry: "Healthcare", businessType: "Dental Clinic", size: "8 staff",
+        stage: "NEW", fit: "Unassessed", priority: "High",
+        contact: "Dr. Liam Roy", role: "Owner", email: "liam@oakridgedental.co.uk",
+        owner: "Sam", nextAction: "Review website & add notes",
+        opportunities: [], services: [], note: ""
+      });
+      activeStage = "ALL";
+      switchView("prospects");
+      renderProspects();
+      openDetail(id);
+      showToast("Added Oakridge Dental Studio");
+    }
+
+    function openCmd() { document.getElementById("cmdBackdrop").classList.add("open"); }
+    function closeCmd() { document.getElementById("cmdBackdrop").classList.remove("open"); }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 2800);
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        openCmd();
+      } else if (e.key === "Escape") {
+        closeCmd();
+        closeDetail();
+      } else if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+        e.preventDefault();
+        document.getElementById("searchInput")?.focus();
+      }
+    });
+
+    renderProspects();
+  </script>
+</body>
+</html>
