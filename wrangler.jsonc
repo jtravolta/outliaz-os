@@ -1,0 +1,57 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "outliaz-os",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2026-12-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/webhooks/*", "/u/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "outliaz-os-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "src/db/migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "outliaz-os-files"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "IMPORT_QUEUE",
+        "queue": "outliaz-os-imports"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "outliaz-os-imports",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "name": "sequence-workflow",
+      "binding": "SEQUENCE_WORKFLOW",
+      "class_name": "SequenceWorkflow"
+    }
+  ],
+  "vars": {
+    "MOCK_PROVIDERS": "true"
+  }
+}

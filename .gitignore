@@ -4,6 +4,9 @@
 
 # Dependencies, build output and local database
 node_modules/
+dist/
+.wrangler/
+.cloudflare/
 .next/
 .next-ui/
 .next-ui-build/
