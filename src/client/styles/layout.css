@@ -992,7 +992,7 @@ tbody tr:hover .row-arrow {
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
 }
 
-/* Secondary View Split Layouts (used by Task 11 tabs) */
+/* Secondary View Split Layouts */
 .split-2 {
   display: grid;
   grid-template-columns: 360px 1fr;
@@ -1005,6 +1005,173 @@ tbody tr:hover .row-arrow {
   grid-template-columns: 1.6fr 1fr;
   gap: 28px;
   align-items: start;
+}
+
+.split-equal {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 28px;
+  align-items: start;
+}
+
+/* Inbox Thread List & Message History */
+.thread-item {
+  width: 100%;
+  text-align: left;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: background 0.14s ease;
+}
+
+.thread-item:last-child {
+  border-bottom: none;
+}
+
+.thread-item:hover {
+  background: var(--bg-hover);
+}
+
+.thread-item.active {
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.msg-bubble {
+  padding: 18px 22px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-well);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.msg-bubble.outbound {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--border-default);
+}
+
+.msg-bubble.bounced {
+  background: var(--danger-soft);
+  border-color: rgba(248, 113, 113, 0.3);
+}
+
+/* Sequence Steps */
+.step-item {
+  padding: 20px 0;
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+.step-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+/* Sourcing Dropzone */
+.dropzone {
+  padding: 40px 28px;
+  border-radius: var(--radius-lg);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-well);
+  text-align: center;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.dropzone.dragging {
+  border-color: var(--accent);
+  background: rgba(255, 80, 40, 0.06);
+}
+
+/* Reports Funnel Bars */
+.funnel-row {
+  display: grid;
+  grid-template-columns: 140px 1fr 96px;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.funnel-row:last-child {
+  border-bottom: none;
+}
+
+.funnel-bar-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--bg-well);
+  border: 1px solid var(--border-hairline);
+  overflow: hidden;
+}
+
+.funnel-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 80, 40, 0.85), var(--accent));
+  transition: width 0.25s ease;
+}
+
+/* Settings Modal Tabs */
+.settings-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 36px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: rgba(255, 255, 255, 0.015);
+  overflow-x: auto;
+}
+
+.settings-tab {
+  position: relative;
+  height: 46px;
+  padding: 0 14px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: color 0.14s ease;
+}
+
+.settings-tab:hover {
+  color: var(--text-primary);
+}
+
+.settings-tab.active {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.settings-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
+
+.settings-body {
+  padding: 28px 36px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.field-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
 }
 
 /* Responsive Breakpoints (zero horizontal overflow at 768px and 1440px) */
@@ -1040,13 +1207,17 @@ tbody tr:hover .row-arrow {
 
   .modal-body,
   .split-2,
-  .split-wide {
+  .split-wide,
+  .split-equal,
+  .field-grid-3 {
     grid-template-columns: 1fr;
   }
 
   .modal-header,
   .modal-body,
-  .modal-footer {
+  .modal-footer,
+  .settings-tabs,
+  .settings-body {
     padding-left: 22px;
     padding-right: 22px;
   }

@@ -211,7 +211,8 @@ export interface ProspectPayload {
 export interface SequenceSummary {
   id: string;
   name: string;
-  status: "DRAFT" | "ACTIVE" | "PAUSED";
+  description: string | null;
+  status: "DRAFT" | "ACTIVE" | "PAUSED" | "ARCHIVED";
   offerId: string | null;
   stepCount: number;
   activeEnrollmentCount: number;
@@ -219,17 +220,224 @@ export interface SequenceSummary {
   updatedAt: string;
 }
 
+export interface SequenceStep {
+  id: string;
+  workspaceId: string;
+  sequenceId: string;
+  stepOrder: number;
+  delayDays: number;
+  channel: "EMAIL";
+  subjectTemplate: string;
+  bodyTemplate: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SequenceDetailResponse {
+  sequence: Omit<SequenceSummary, "stepCount" | "activeEnrollmentCount">;
+  steps: SequenceStep[];
+  enrollments: ActiveEnrollment[];
+}
+
+export interface AgencyOffer {
+  id: string;
+  workspaceId: string;
+  name: string;
+  summary: string;
+  targetIndustries: IndustrySlug[];
+  targetServices: PotentialServiceSlug[];
+  valueProp: string | null;
+  proofPoints: string | null;
+  ctaText: string | null;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OfferPayload {
+  name: string;
+  summary: string;
+  targetIndustries?: IndustrySlug[];
+  targetServices?: PotentialServiceSlug[];
+  valueProp?: string | null;
+  proofPoints?: string | null;
+  ctaText?: string | null;
+  active?: boolean;
+}
+
+export interface InboxProspectSummary {
+  id: string;
+  businessName: string;
+  contactName: string | null;
+  contactEmail: string | null;
+  stage: PipelineStage;
+  contactability: Contactability;
+  contactQuality: ContactQuality;
+  fit: FitLevel;
+  priority: PriorityLevel;
+}
+
+export interface InboxThread {
+  id: string;
+  workspaceId: string;
+  prospectId: string | null;
+  enrollmentId: string | null;
+  assignedUserId: string | null;
+  assignedUserName: string | null;
+  subject: string;
+  contactEmail: string | null;
+  status: "OPEN" | "WAITING" | "CLOSED" | "BOUNCED";
+  lastMessageAt: string | null;
+  lastMessagePreview: string | null;
+  unreadCount: number;
+  unread: boolean;
+  createdAt: string;
+  updatedAt: string;
+  prospect?: InboxProspectSummary | null;
+}
+
+export interface InboxMessage {
+  id: string;
+  threadId: string;
+  direction: "OUTBOUND" | "INBOUND";
+  fromEmail: string;
+  toEmail: string;
+  subject: string | null;
+  bodyText: string | null;
+  bodyHtml: string | null;
+  status: string;
+  errorMessage: string | null;
+  sentAt: string | null;
+  receivedAt: string | null;
+  createdAt: string;
+}
+
 export interface InboxListResponse {
-  threads: Array<{
-    id: string;
-    unread: boolean;
-    status: string;
-    subject: string;
-    lastMessageAt: string | null;
-    assignedUserId: string | null;
-    assignedUserName: string | null;
-  }>;
+  threads: InboxThread[];
   unreadThreadCount: number;
+}
+
+export interface InboxThreadDetailResponse {
+  thread: InboxThread;
+  messages: InboxMessage[];
+  prospect: InboxProspectSummary | null;
+}
+
+export interface ImportBatch {
+  id: string;
+  workspaceId: string;
+  uploadedByUserId: string;
+  fileName: string;
+  status: "PREVIEW" | "PENDING" | "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+  totalRows: number;
+  processedRows: number;
+  createdCount: number;
+  updatedCount: number;
+  duplicateCount: number;
+  errorCount: number;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface ImportUploadResponse {
+  batchId: string;
+  filename: string;
+  format: "csv" | "json" | "jsonl";
+  totalRows: number;
+  previewRows: Array<{ line: number; data: Record<string, unknown> }>;
+  headers: string[];
+  suggestedMapping: Record<string, string>;
+  parseErrors: Array<{ line: number; reason: string; raw?: string }>;
+}
+
+export interface LeadSource {
+  id: string;
+  workspaceId: string;
+  name: string;
+  kind: "APIFY" | "WEBHOOK" | "CSV";
+  configJson: string | null;
+  enabled: boolean;
+  lastRunAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApifyRunResponse {
+  run: {
+    id: string;
+    status: string;
+    discoveredCount: number;
+    createdCount: number;
+    duplicateCount: number;
+  };
+  batchId: string;
+}
+
+export type ReportRange = "7d" | "30d" | "90d" | "all";
+export type ReportExportType = "prospects" | "funnel" | "offers" | "seats";
+
+export interface ReportsSummaryResponse {
+  range: ReportRange;
+  totals: {
+    totalProspects: number;
+    activePipeline: number;
+    sentEmails: number;
+    openedEmails: number;
+    clickedEmails: number;
+    repliedProspects: number;
+    meetingsBooked: number;
+    wonDeals: number;
+    openRate: number;
+    replyRate: number;
+  };
+  funnel: Array<{
+    stage: PipelineStage;
+    label: string;
+    count: number;
+    sharePct: number;
+  }>;
+  byOffer: Array<{
+    offerId: string;
+    offerName: string;
+    enrolled: number;
+    sent: number;
+    opened: number;
+    replied: number;
+    meetings: number;
+    replyRate: number;
+  }>;
+  byIndustry: Array<{
+    industrySlug: string;
+    industryLabel: string;
+    prospects: number;
+    qualified: number;
+    sent: number;
+    replied: number;
+    meetings: number;
+    replyRate: number;
+  }>;
+  bySeat: Array<{
+    userId: string;
+    name: string;
+    role: string;
+    researched: number;
+    qualified: number;
+    contacted: number;
+    repliesHandled: number;
+    meetings: number;
+  }>;
+}
+
+export type CredentialKind =
+  | "RESEND_API_KEY"
+  | "RESEND_WEBHOOK_SECRET"
+  | "APIFY_TOKEN"
+  | "WEBHOOK_INGEST_SECRET";
+
+export interface MaskedCredential {
+  kind: CredentialKind;
+  maskedPreview: string;
+  updatedAt: string;
 }
 
 export class ApiError extends Error {
@@ -337,6 +545,46 @@ export const workspaceApi = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
+  invite: (payload: { email: string; role: "ADMIN" | "MEMBER" }) =>
+    apiRequest<{ invitation: WorkspaceInvitation & { token?: string } }>(
+      "/api/workspace/invitations",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+  updateMember: (
+    memberId: string,
+    patch: {
+      senderName?: string | null;
+      senderEmail?: string | null;
+      role?: WorkspaceRole;
+      status?: "ACTIVE" | "DISABLED";
+    },
+  ) =>
+    apiRequest<{ member: WorkspaceMember }>(
+      `/api/workspace/members/${memberId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    ),
+  listCredentials: () =>
+    apiRequest<{ credentials: MaskedCredential[] }>(
+      "/api/workspace/credentials",
+    ),
+  putCredential: (kind: CredentialKind, value: string) =>
+    apiRequest<{ credential: MaskedCredential }>("/api/workspace/credentials", {
+      method: "PUT",
+      body: JSON.stringify({ kind, value }),
+    }),
+  deleteCredential: (kind: CredentialKind) =>
+    apiRequest<{ ok: true; kind: CredentialKind }>(
+      `/api/workspace/credentials/${kind}`,
+      {
+        method: "DELETE",
+      },
+    ),
 };
 
 export const taxonomyApi = {
@@ -408,8 +656,106 @@ export const prospectsApi = {
     }),
 };
 
+export const offersApi = {
+  list: () => apiRequest<{ offers: AgencyOffer[] }>("/api/offers"),
+  create: (payload: OfferPayload) =>
+    apiRequest<{ offer: AgencyOffer }>("/api/offers", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  update: (id: string, payload: Partial<OfferPayload>) =>
+    apiRequest<{ offer: AgencyOffer }>(`/api/offers/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  remove: (id: string) =>
+    apiRequest<{ ok: true; id: string }>(`/api/offers/${id}`, {
+      method: "DELETE",
+    }),
+};
+
 export const sequencesApi = {
   list: () => apiRequest<{ sequences: SequenceSummary[] }>("/api/sequences"),
+  get: (id: string) => apiRequest<SequenceDetailResponse>(`/api/sequences/${id}`),
+  create: (payload: {
+    name: string;
+    description?: string | null;
+    offerId?: string | null;
+  }) =>
+    apiRequest<{ sequence: SequenceDetailResponse["sequence"] }>(
+      "/api/sequences",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+  update: (
+    id: string,
+    payload: {
+      name?: string;
+      description?: string | null;
+      offerId?: string | null;
+    },
+  ) =>
+    apiRequest<{ sequence: SequenceDetailResponse["sequence"] }>(
+      `/api/sequences/${id}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    ),
+  addStep: (
+    sequenceId: string,
+    payload: {
+      stepOrder: number;
+      delayDays: number;
+      subjectTemplate: string;
+      bodyTemplate: string;
+      channel?: "EMAIL";
+    },
+  ) =>
+    apiRequest<{ step: SequenceStep }>(`/api/sequences/${sequenceId}/steps`, {
+      method: "POST",
+      body: JSON.stringify({ channel: "EMAIL", ...payload }),
+    }),
+  updateStep: (
+    sequenceId: string,
+    stepId: string,
+    payload: {
+      stepOrder?: number;
+      delayDays?: number;
+      subjectTemplate?: string;
+      bodyTemplate?: string;
+    },
+  ) =>
+    apiRequest<{ step: SequenceStep }>(
+      `/api/sequences/${sequenceId}/steps/${stepId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    ),
+  deleteStep: (sequenceId: string, stepId: string) =>
+    apiRequest<{ ok: true; id: string }>(
+      `/api/sequences/${sequenceId}/steps/${stepId}`,
+      {
+        method: "DELETE",
+      },
+    ),
+  activate: (id: string) =>
+    apiRequest<{ sequence: SequenceDetailResponse["sequence"] }>(
+      `/api/sequences/${id}/activate`,
+      {
+        method: "POST",
+      },
+    ),
+  pause: (id: string) =>
+    apiRequest<{ sequence: SequenceDetailResponse["sequence"] }>(
+      `/api/sequences/${id}/pause`,
+      {
+        method: "POST",
+      },
+    ),
   enroll: (sequenceId: string, prospectId: string) =>
     apiRequest<{ enrollment: ActiveEnrollment }>(
       `/api/sequences/${sequenceId}/enroll`,
@@ -424,5 +770,126 @@ export const inboxApi = {
   list: (filter?: "all" | "unread" | "mine" | "bounces") => {
     const qs = filter && filter !== "all" ? `?filter=${filter}` : "";
     return apiRequest<InboxListResponse>(`/api/inbox${qs}`);
+  },
+  get: (threadId: string, opts?: { markRead?: boolean }) => {
+    const qs = opts?.markRead ? "?markRead=true" : "";
+    return apiRequest<InboxThreadDetailResponse>(`/api/inbox/${threadId}${qs}`);
+  },
+  reply: (threadId: string, body: string) =>
+    apiRequest<{ message: InboxMessage; thread: InboxThread }>(
+      `/api/inbox/${threadId}/reply`,
+      {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      },
+    ),
+  assign: (threadId: string, assignedUserId: string | null) =>
+    apiRequest<{ thread: InboxThread }>(`/api/inbox/${threadId}/assign`, {
+      method: "PATCH",
+      body: JSON.stringify({ assignedUserId }),
+    }),
+  update: (
+    threadId: string,
+    patch: { unread?: boolean; status?: "OPEN" | "WAITING" | "CLOSED" },
+  ) =>
+    apiRequest<{ thread: InboxThread }>(`/api/inbox/${threadId}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+};
+
+export const sourcingApi = {
+  listBatches: () => apiRequest<{ batches: ImportBatch[] }>("/api/imports"),
+  getBatch: (batchId: string) =>
+    apiRequest<{
+      batch: ImportBatch;
+      errors: Array<{
+        id: string;
+        rowNumber: number;
+        errorMessage: string;
+        rawRowJson: string | null;
+      }>;
+    }>(`/api/imports/${batchId}`),
+  uploadFile: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiRequest<ImportUploadResponse>("/api/imports/upload", {
+      method: "POST",
+      body: form,
+    });
+  },
+  confirmBatch: (
+    batchId: string,
+    payload: {
+      targetCountry?: string | null;
+      mapping: Record<string, string>;
+    },
+    opts?: { inline?: boolean },
+  ) => {
+    const qs = opts?.inline ? "?inline=true" : "";
+    return apiRequest<{
+      batchId: string;
+      status: string;
+      chunksEnqueued: number;
+    }>(`/api/imports/${batchId}/confirm${qs}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  listSources: () => apiRequest<{ sources: LeadSource[] }>("/api/sources"),
+  createSource: (payload: {
+    name: string;
+    kind: "APIFY" | "WEBHOOK" | "CSV";
+    config?: Record<string, unknown>;
+    enabled?: boolean;
+  }) =>
+    apiRequest<{ source: LeadSource }>("/api/sources", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  runApifySource: (
+    sourceId: string,
+    payload?: {
+      datasetId?: string;
+      query?: string;
+      targetCountry?: string | null;
+    },
+  ) =>
+    apiRequest<ApifyRunResponse>(`/api/sources/apify/${sourceId}/run`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+};
+
+export const reportsApi = {
+  get: (range: ReportRange = "30d") =>
+    apiRequest<ReportsSummaryResponse>(`/api/reports?range=${range}`),
+  exportCsv: async (payload: {
+    type: ReportExportType;
+    range: ReportRange;
+  }): Promise<{ csv: string; filename: string }> => {
+    const res = await fetch("/api/reports/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      let msg = `Export failed (${res.status})`;
+      try {
+        const parsed = JSON.parse(text) as { error?: string };
+        if (parsed.error) msg = parsed.error;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(res.status, msg);
+    }
+    const csv = await res.text();
+    const disposition = res.headers.get("content-disposition") ?? "";
+    const match = disposition.match(/filename="([^"]+)"/);
+    const filename =
+      match?.[1] ?? `outliaz-${payload.type}-${payload.range}.csv`;
+    return { csv, filename };
   },
 };

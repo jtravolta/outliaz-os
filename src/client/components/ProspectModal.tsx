@@ -109,7 +109,7 @@ function buildDraft(
     contactRole: prospect.contactRole ?? "",
     contactEmail: prospect.contactEmail ?? "",
     contactPhone: prospect.contactPhone ?? "",
-    ownerUserId: prospect.ownerUserId ?? defaultOwnerId,
+    ownerUserId: prospect.ownerUserId ?? "",
   };
 }
 
@@ -155,6 +155,8 @@ export function ProspectModal({
     [sequences],
   );
 
+  const prospectId = prospect?.id ?? null;
+
   useEffect(() => {
     if (!open) return;
     setDraft(buildDraft(prospect, session.userId));
@@ -162,8 +164,19 @@ export function ProspectModal({
     setGateMissing([]);
     setShowOverride(false);
     setOverrideReason("");
-    setSelectedSequenceId(activeSequences[0]?.id ?? "");
-  }, [open, prospect, session.userId, activeSequences]);
+    // Key strictly on open + prospectId so background hydration or sequence list
+    // updates never overwrite in-progress form edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, prospectId]);
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedSequenceId((prev) =>
+      prev && activeSequences.some((s) => s.id === prev)
+        ? prev
+        : (activeSequences[0]?.id ?? ""),
+    );
+  }, [open, activeSequences]);
 
   useEffect(() => {
     if (!open) return;
@@ -1034,6 +1047,7 @@ export function ProspectModal({
                       }))
                     }
                   >
+                    <option value="">Unassigned</option>
                     {activeMembers.map((m) => (
                       <option key={m.userId} value={m.userId}>
                         {m.name || m.email}

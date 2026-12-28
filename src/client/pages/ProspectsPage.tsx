@@ -189,16 +189,21 @@ export function ProspectsPage({
     (stageCounts.PROPOSAL ?? 0) +
     (stageCounts.WON ?? 0);
 
+  const modalRequestIdRef = useRef(0);
+
   function openNewModal() {
+    modalRequestIdRef.current += 1;
     setSelectedProspect(null);
     setModalOpen(true);
   }
 
   async function openProspectModal(p: Prospect) {
+    const requestId = ++modalRequestIdRef.current;
     setSelectedProspect(p);
     setModalOpen(true);
     try {
       const res = await prospectsApi.get(p.id);
+      if (modalRequestIdRef.current !== requestId) return;
       setSelectedProspect(res.prospect);
     } catch {
       // Keep the list-hydrated prospect open if detail fetch fails
@@ -555,7 +560,10 @@ export function ProspectsPage({
         members={members}
         taxonomy={taxonomy}
         sequences={sequences}
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          modalRequestIdRef.current += 1;
+          setModalOpen(false);
+        }}
         onSaved={handleModalSaved}
         onToast={onToast}
       />
