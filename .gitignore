@@ -1,6 +1,7 @@
 # Secrets and local environment
 .env*
 !.env.example
+.dev.vars
 
 # Dependencies, build output and local database
 node_modules/

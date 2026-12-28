@@ -8,6 +8,9 @@ export default defineConfig({
     react(),
     cloudflare({
       configPath: path.resolve(import.meta.dirname, "wrangler.jsonc"),
+      persistState: {
+        path: path.resolve(import.meta.dirname, ".wrangler/state"),
+      },
     }),
   ],
   root: path.resolve(import.meta.dirname, "src/client"),

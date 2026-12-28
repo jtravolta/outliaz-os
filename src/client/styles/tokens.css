@@ -1,0 +1,50 @@
+:root {
+  --bg-canvas: #08080a;
+  --bg-nav: rgba(10, 10, 13, 0.82);
+  --bg-surface: #111115;
+  --bg-surface-2: #16161c;
+  --bg-well: #0b0b0e;
+  --bg-hover: #191920;
+
+  --border-hairline: rgba(255, 255, 255, 0.065);
+  --border-default: rgba(255, 255, 255, 0.095);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  --text-primary: #f7f7f8;
+  --text-secondary: #a8a8b3;
+  --text-muted: #8a8a97;
+
+  --accent: #ff5028;
+  --accent-soft: rgba(255, 80, 40, 0.14);
+  --accent-glow: rgba(255, 80, 40, 0.24);
+  --accent-fg: #09090b;
+
+  --primary-bg: #f7f7f8;
+  --primary-fg: #09090b;
+  --primary-hover: #e5e5e8;
+
+  --ok: #34d399;
+  --warn: #f59e0b;
+  --info: #38bdf8;
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.12);
+
+  --shadow-card:
+    inset 0 1px 0 rgba(255, 255, 255, 0.055),
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 14px 36px -16px rgba(0, 0, 0, 0.65);
+  --shadow-modal:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 32px 80px -12px rgba(0, 0, 0, 0.85);
+  --shadow-btn:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
