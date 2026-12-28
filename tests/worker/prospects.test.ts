@@ -744,4 +744,139 @@ describe("Prospects API, Taxonomy Management & Gate Enforcement", () => {
       );
     expect(sup).toBeTruthy();
   });
+
+  it("enforces review invariant edge cases: creation DISQUALIFIED, industry/businessType consistency, WON terminal guard, closedReason retention, and reopen priority reset", async () => {
+    const testEnv = makeTestEnv();
+    const ws = await seedWorkspaceWithActors("ws_a", "alpha", "Alpha Agency");
+
+    // 1. POST /api/prospects rejects priority === DISQUALIFIED with 400
+    const badCreate = await apiFetch(
+      "/api/prospects",
+      {
+        method: "POST",
+        cookie: ws.owner.cookie,
+        body: {
+          businessName: "Born Disqualified Co",
+          priority: "DISQUALIFIED",
+        },
+      },
+      testEnv,
+    );
+    expect(badCreate.status).toBe(400);
+
+    // Create a valid prospect in HEALTHCARE + dentist
+    const createRes = await apiFetch(
+      "/api/prospects",
+      {
+        method: "POST",
+        cookie: ws.owner.cookie,
+        body: {
+          businessName: "Invariant Dental",
+          industrySlug: "HEALTHCARE",
+          businessTypeId: ws.dentistBusinessTypeId,
+        },
+      },
+      testEnv,
+    );
+    expect(createRes.status).toBe(201);
+    const prospectId = ((await createRes.json()) as any).prospect.id as string;
+
+    // 2. PATCH changing industrySlug without updating/clearing existing businessTypeId -> 400
+    const mismatchInd = await apiFetch(
+      `/api/prospects/${prospectId}`,
+      {
+        method: "PATCH",
+        cookie: ws.owner.cookie,
+        body: { industrySlug: "TECHNOLOGY" },
+      },
+      testEnv,
+    );
+    expect(mismatchInd.status).toBe(400);
+
+    // Clearing businessTypeId alongside new industrySlug succeeds -> 200
+    const clearAndChange = await apiFetch(
+      `/api/prospects/${prospectId}`,
+      {
+        method: "PATCH",
+        cookie: ws.owner.cookie,
+        body: { industrySlug: "TECHNOLOGY", businessTypeId: null },
+      },
+      testEnv,
+    );
+    expect(clearAndChange.status).toBe(200);
+
+    // 4 & 5. Disqualify prospect, verify clearing/shortening closedReason is blocked (400), then reopen DISQUALIFIED -> NEW resets priority to MEDIUM
+    const disqRes = await apiFetch(
+      `/api/prospects/${prospectId}`,
+      {
+        method: "PATCH",
+        cookie: ws.owner.cookie,
+        body: { priority: "DISQUALIFIED", closedReason: "Out of budget" },
+      },
+      testEnv,
+    );
+    expect(disqRes.status).toBe(200);
+
+    const clearReasonRes = await apiFetch(
+      `/api/prospects/${prospectId}`,
+      {
+        method: "PATCH",
+        cookie: ws.owner.cookie,
+        body: { closedReason: null },
+      },
+      testEnv,
+    );
+    expect(clearReasonRes.status).toBe(400);
+
+    const shortReasonRes = await apiFetch(
+      `/api/prospects/${prospectId}`,
+      {
+        method: "PATCH",
+        cookie: ws.owner.cookie,
+        body: { closedReason: "no" },
+      },
+      testEnv,
+    );
+    expect(shortReasonRes.status).toBe(400);
+
+    // Reopen DISQUALIFIED -> NEW resets priority to MEDIUM
+    const reopenRes = await apiFetch(
+      `/api/prospects/${prospectId}/stage`,
+      {
+        method: "POST",
+        cookie: ws.owner.cookie,
+        body: { to: "NEW" },
+      },
+      testEnv,
+    );
+    expect(reopenRes.status).toBe(200);
+    const reopened = ((await reopenRes.json()) as any).prospect;
+    expect(reopened.stage).toBe("NEW");
+    expect(reopened.priority).toBe("MEDIUM");
+
+    // 3. WON stage is terminal: PATCH priority=DISQUALIFIED returns 422 and preserves stage WON
+    const db = createDb(env.DB);
+    await db
+      .update(prospects)
+      .set({ stage: "WON" })
+      .where(eq(prospects.id, prospectId));
+
+    const disqWonRes = await apiFetch(
+      `/api/prospects/${prospectId}`,
+      {
+        method: "PATCH",
+        cookie: ws.owner.cookie,
+        body: { priority: "DISQUALIFIED", closedReason: "Trying to undo won" },
+      },
+      testEnv,
+    );
+    expect(disqWonRes.status).toBe(422);
+
+    const [stillWon] = await db
+      .select({ stage: prospects.stage, priority: prospects.priority })
+      .from(prospects)
+      .where(eq(prospects.id, prospectId));
+    expect(stillWon.stage).toBe("WON");
+    expect(stillWon.priority).not.toBe("DISQUALIFIED");
+  });
 });

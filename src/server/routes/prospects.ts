@@ -474,6 +474,16 @@ prospectsRoutes.post("/", async (c) => {
   const session = c.get("session");
   const db = createDb(c.env.DB);
 
+  if (data.priority === "DISQUALIFIED") {
+    return c.json(
+      {
+        error:
+          "New prospects start in stage NEW and cannot be created with priority Disqualified",
+      },
+      400,
+    );
+  }
+
   // Enforce opportunity rules for stage NEW
   const uniqueOpps = Array.from(new Set(data.opportunities));
   const oppCheck = validateOpportunitiesForStage("NEW", uniqueOpps);
@@ -698,8 +708,15 @@ prospectsRoutes.patch("/:id", async (c) => {
 
   const data = parsed.data;
 
-  // Enforce DISQUALIFIED priority invariant
+  // Enforce DISQUALIFIED priority invariant and WON terminal guard
   const disqualifying = data.priority === "DISQUALIFIED";
+  if (disqualifying && existing.stage === "WON") {
+    return c.json(
+      { error: "Won is a terminal stage and cannot be disqualified" },
+      422,
+    );
+  }
+
   const effectiveClosedReason = (
     data.closedReason ??
     existing.closedReason ??
@@ -711,6 +728,20 @@ prospectsRoutes.patch("/:id", async (c) => {
       {
         error:
           "A closed reason of at least 3 characters is required when setting priority to Disqualified",
+      },
+      400,
+    );
+  }
+
+  if (
+    data.closedReason !== undefined &&
+    (existing.stage === "LOST" || existing.stage === "DISQUALIFIED") &&
+    (data.closedReason ?? "").trim().length < 3
+  ) {
+    return c.json(
+      {
+        error:
+          "A closed reason of at least 3 characters is required while stage is Lost or Disqualified",
       },
       400,
     );
@@ -729,16 +760,24 @@ prospectsRoutes.patch("/:id", async (c) => {
     }
   }
 
-  // Validate businessTypeId belongs to this workspace if updated
+  // Validate businessTypeId belongs to this workspace and matches industry
   const targetIndustry =
     data.industry !== undefined ? data.industry : existing.industrySlug;
-  if (data.businessTypeId !== undefined && data.businessTypeId !== null) {
+  const targetBusinessTypeId =
+    data.businessTypeId !== undefined
+      ? data.businessTypeId
+      : existing.businessTypeId;
+
+  if (
+    targetBusinessTypeId !== null &&
+    (data.businessTypeId !== undefined || data.industry !== undefined)
+  ) {
     const [bt] = await db
       .select({ id: businessTypes.id, industrySlug: businessTypes.industrySlug })
       .from(businessTypes)
       .where(
         and(
-          eq(businessTypes.id, data.businessTypeId),
+          eq(businessTypes.id, targetBusinessTypeId),
           eq(businessTypes.workspaceId, session.workspaceId),
         ),
       );
@@ -1151,6 +1190,12 @@ prospectsRoutes.post("/:id/stage", async (c) => {
   }
   if (toStage === "DISQUALIFIED") {
     updates.priority = "DISQUALIFIED";
+  } else if (
+    fromStage === "DISQUALIFIED" &&
+    toStage === "NEW" &&
+    existing.priority === "DISQUALIFIED"
+  ) {
+    updates.priority = "MEDIUM";
   }
   if (usedOverride) {
     updates.gateOverrideReason = overrideReasonStr;
