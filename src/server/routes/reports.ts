@@ -21,6 +21,7 @@ import {
 import { randomHex } from "../crypto/vault";
 import { log } from "../env";
 import { type AppEnv, requireSession } from "../middleware/session";
+import { putWorkspaceObject } from "../storage/files";
 
 const REPORT_RANGES = ["7d", "30d", "90d", "all"] as const;
 export type ReportRange = (typeof REPORT_RANGES)[number];
@@ -968,7 +969,7 @@ reportsRoutes.post("/export", async (c) => {
   const dateStr = new Date().toISOString().slice(0, 10);
   const filename = `outliaz-${type}-${dateStr}.csv`;
 
-  await c.env.FILES.put(r2Key, csvContent, {
+  await putWorkspaceObject(c.env, r2Key, csvContent, {
     httpMetadata: { contentType: "text/csv; charset=utf-8" },
     customMetadata: {
       workspaceId: session.workspaceId,

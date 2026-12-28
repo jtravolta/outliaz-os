@@ -31,6 +31,7 @@ import {
   suggestFieldMapping,
 } from "../imports/parser";
 import { type AppEnv, requireSession } from "../middleware/session";
+import { getWorkspaceObjectText, putWorkspaceObject } from "../storage/files";
 
 const PREVIEW_ROW_LIMIT = 200;
 const mappingRecordSchema = z.record(z.string(), z.string());
@@ -217,8 +218,8 @@ importsRoutes.post("/upload", async (c) => {
   const batchId = `imp_${randomHex(12)}`;
   const r2Key = buildImportR2Key(session.workspaceId, batchId);
 
-  // Store raw file in workspace-scoped R2 key only after all limits pass
-  await c.env.FILES.put(r2Key, content, {
+  // Store raw file in workspace-scoped storage key only after all limits pass
+  await putWorkspaceObject(c.env, r2Key, content, {
     customMetadata: {
       workspaceId: session.workspaceId,
       batchId,
@@ -370,13 +371,26 @@ importsRoutes.post("/:batchId/confirm", async (c) => {
       endRow,
     };
     chunks.push(msg);
-    await c.env.IMPORT_QUEUE.send(msg);
+    if (c.env.IMPORT_QUEUE) {
+      await c.env.IMPORT_QUEUE.send(msg);
+    }
   }
 
   const inline = c.req.query("inline") === "true";
   if (inline) {
     for (const msg of chunks) {
       await processImportChunk(c.env, msg);
+    }
+  } else if (!c.env.IMPORT_QUEUE && chunks.length > 0) {
+    const runBg = (async () => {
+      for (const msg of chunks) {
+        await processImportChunk(c.env, msg);
+      }
+    })();
+    try {
+      c.executionCtx.waitUntil(runBg);
+    } catch {
+      await runBg;
     }
   }
 
@@ -445,10 +459,9 @@ importsRoutes.get("/:batchId/errors.csv", async (c) => {
   }
 
   const errKey = buildImportErrorsR2Key(session.workspaceId, batchId);
-  const r2Obj = await c.env.FILES.get(errKey);
-  if (r2Obj) {
-    const csvText = await r2Obj.text();
-    return new Response(csvText, {
+  const cachedCsvText = await getWorkspaceObjectText(c.env, errKey);
+  if (cachedCsvText !== null) {
+    return new Response(cachedCsvText, {
       status: 200,
       headers: {
         "content-type": "text/csv; charset=utf-8",
@@ -796,7 +809,7 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
   const batchId = `imp_${randomHex(12)}`;
   const r2Key = buildImportR2Key(session.workspaceId, batchId);
 
-  await c.env.FILES.put(r2Key, serialized, {
+  await putWorkspaceObject(c.env, r2Key, serialized, {
     customMetadata: {
       workspaceId: session.workspaceId,
       batchId,
@@ -851,7 +864,9 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
       endRow: Math.min((i + 1) * IMPORT_CHUNK_SIZE, items.length),
     };
     chunks.push(msg);
-    await c.env.IMPORT_QUEUE.send(msg);
+    if (c.env.IMPORT_QUEUE) {
+      await c.env.IMPORT_QUEUE.send(msg);
+    }
   }
 
   const inlineParam = c.req.query("inline");
@@ -867,6 +882,17 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
       const stats = await processImportChunk(c.env, msg);
       createdCount += stats.imported;
       duplicateCount += stats.duplicates;
+    }
+  } else if (!c.env.IMPORT_QUEUE && chunks.length > 0) {
+    const runBg = (async () => {
+      for (const msg of chunks) {
+        await processImportChunk(c.env, msg);
+      }
+    })();
+    try {
+      c.executionCtx.waitUntil(runBg);
+    } catch {
+      await runBg;
     }
   }
 

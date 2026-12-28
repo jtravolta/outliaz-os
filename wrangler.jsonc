@@ -25,7 +25,7 @@
     {
       "binding": "DB",
       "database_name": "outliaz-os-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "188af897-c741-47ef-98d2-b1030821c7e1",
       "migrations_dir": "src/db/migrations"
     }
   ],

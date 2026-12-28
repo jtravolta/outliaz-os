@@ -1,7 +1,7 @@
 export interface Env {
   DB: D1Database;
-  FILES: R2Bucket;
-  IMPORT_QUEUE: Queue;
+  FILES?: R2Bucket;
+  IMPORT_QUEUE?: Queue;
   SEQUENCE_WORKFLOW: Workflow;
   ASSETS: Fetcher;
   BETTER_AUTH_SECRET?: string;

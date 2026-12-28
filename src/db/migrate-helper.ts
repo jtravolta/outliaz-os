@@ -1,5 +1,6 @@
 import initialMigrationSql from "./migrations/0001_initial.sql?raw";
 import inboxMigrationSql from "./migrations/0002_inbox_threads_messages.sql?raw";
+import objectBlobsMigrationSql from "./migrations/0003_object_blobs_fallback.sql?raw";
 
 function splitSqlStatements(sqlText: string): string[] {
   const withoutComments = sqlText
@@ -39,5 +40,10 @@ export async function applyMigrations(d1: D1Database): Promise<void> {
   if (!hasAssignedUserId) {
     const statements = splitSqlStatements(inboxMigrationSql);
     await d1.batch(statements.map((stmt) => d1.prepare(stmt)));
+  }
+
+  const blobStmts = splitSqlStatements(objectBlobsMigrationSql);
+  if (blobStmts.length > 0) {
+    await d1.batch(blobStmts.map((stmt) => d1.prepare(stmt)));
   }
 }

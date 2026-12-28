@@ -12,6 +12,7 @@ import { deriveCompanySize } from "../../shared/gates";
 import { normalizeEmail } from "../auth/service";
 import { randomHex, sha256Hex } from "../crypto/vault";
 import { type Env, log } from "../env";
+import { getWorkspaceObjectText, putWorkspaceObject } from "../storage/files";
 import {
   formatErrorCsv,
   type ImportFormat,
@@ -451,12 +452,10 @@ export async function processImportChunk(
     return { imported: 0, duplicates: 0, invalid: 0, skipped: 0 };
   }
 
-  const r2Obj = await env.FILES.get(batch.r2Key);
-  if (!r2Obj) {
+  const rawText = await getWorkspaceObjectText(env, batch.r2Key);
+  if (rawText === null) {
     throw new Error(`Import file missing in R2: ${batch.r2Key}`);
   }
-
-  const rawText = await r2Obj.text();
   const parsed = parseImportFile(rawText, config.format ?? "csv");
   const slice = parsed.rows.slice(msg.startRow, msg.endRow);
 
@@ -741,7 +740,8 @@ export async function processImportChunk(
           raw: e.rawRowJson ?? "",
         })),
       );
-      await env.FILES.put(
+      await putWorkspaceObject(
+        env,
         buildImportErrorsR2Key(msg.workspaceId, msg.batchId),
         errorCsv,
         {
