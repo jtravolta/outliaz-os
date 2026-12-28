@@ -2,8 +2,13 @@ import { WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { Hono } from "hono";
 import { type Env, log } from "./env";
+import {
+  handleImportQueueBatch,
+  type ImportChunkMessage,
+} from "./imports/consumer";
 import { authRoutes } from "./routes/auth";
 import { prospectsRoutes } from "./routes/prospects";
+import { importsRoutes, ingestRoutes, sourcesRoutes } from "./routes/sourcing";
 import { taxonomyRoutes } from "./routes/taxonomy";
 import { workspaceRoutes } from "./routes/workspace";
 
@@ -18,6 +23,9 @@ app.route("/api/auth", authRoutes);
 app.route("/api/workspace", workspaceRoutes);
 app.route("/api/prospects", prospectsRoutes);
 app.route("/api/taxonomy", taxonomyRoutes);
+app.route("/api/imports", importsRoutes);
+app.route("/api/sources", sourcesRoutes);
+app.route("/api/ingest", ingestRoutes);
 
 export class SequenceWorkflow extends WorkflowEntrypoint<Env, unknown> {
   async run(
@@ -31,16 +39,10 @@ export class SequenceWorkflow extends WorkflowEntrypoint<Env, unknown> {
 export default {
   fetch: app.fetch,
   async queue(
-    batch: MessageBatch<unknown>,
-    _env: Env,
+    batch: MessageBatch<ImportChunkMessage>,
+    env: Env,
     _ctx: ExecutionContext,
   ): Promise<void> {
-    log("info", "queue.import.stub", {
-      queue: batch.queue,
-      count: batch.messages.length,
-    });
-    for (const message of batch.messages) {
-      message.ack();
-    }
+    await handleImportQueueBatch(batch, env);
   },
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<Env, ImportChunkMessage>;
