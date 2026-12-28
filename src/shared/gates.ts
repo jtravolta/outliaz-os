@@ -1,5 +1,6 @@
 import {
   OPPORTUNITY_SERVICE_MAP,
+  humanLabel,
   type CompanySize,
   type ContactQuality,
   type ContactRole,
@@ -308,11 +309,13 @@ export function validateStageTransition(
     if (from === "WON") {
       return { allowed: false, reason: "Won is a terminal stage" };
     }
+    const fromLabel = humanLabel("stage", from);
+    const toLabel = humanLabel("stage", to);
     return {
       allowed: false,
       reason: opts?.isSystem
-        ? `System transition from ${from} to ${to} is not permitted`
-        : `Transition from ${from} to ${to} is not permitted`,
+        ? `System transition from ${fromLabel} to ${toLabel} is not permitted`
+        : `Transition from ${fromLabel} to ${toLabel} is not permitted`,
     };
   }
 

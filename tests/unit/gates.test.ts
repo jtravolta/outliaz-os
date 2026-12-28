@@ -30,9 +30,13 @@ import {
   credentialUpdateSchema,
   inviteCreateSchema,
   offerCreateSchema,
+  offerUpdateSchema,
   prospectCreateSchema,
+  prospectUpdateSchema,
   sequenceCreateSchema,
   sequenceStepCreateSchema,
+  sequenceStepUpdateSchema,
+  sequenceUpdateSchema,
   stageTransitionSchema,
   workspaceSettingsUpdateSchema,
 } from "../../src/shared/schemas";
@@ -462,5 +466,72 @@ describe("Shared Zod Schemas", () => {
         role: "MEMBER",
       }).success,
     ).toBe(true);
+  });
+
+  it("leaves omitted fields undefined in partial update schemas instead of injecting defaults", () => {
+    const prospectPatch = prospectUpdateSchema.parse({ notes: "Updated" });
+    expect(prospectPatch).toEqual({ notes: "Updated" });
+    expect(prospectPatch.companySize).toBeUndefined();
+    expect(prospectPatch.opportunities).toBeUndefined();
+    expect(prospectPatch.potentialServices).toBeUndefined();
+    expect(prospectPatch.fit).toBeUndefined();
+    expect(prospectPatch.priority).toBeUndefined();
+    expect(prospectPatch.contactQuality).toBeUndefined();
+
+    const offerPatch = offerUpdateSchema.parse({ name: "Renamed offer" });
+    expect(offerPatch).toEqual({ name: "Renamed offer" });
+    expect(offerPatch.targetIndustries).toBeUndefined();
+    expect(offerPatch.targetServices).toBeUndefined();
+    expect(offerPatch.active).toBeUndefined();
+
+    const sequencePatch = sequenceUpdateSchema.parse({ name: "Renamed sequence" });
+    expect(sequencePatch).toEqual({ name: "Renamed sequence" });
+    expect(sequencePatch.status).toBeUndefined();
+
+    const stepPatch = sequenceStepUpdateSchema.parse({ delayDays: 3 });
+    expect(stepPatch).toEqual({ delayDays: 3 });
+    expect(stepPatch.channel).toBeUndefined();
+  });
+
+  it("still applies defaults on create schemas", () => {
+    const prospect = prospectCreateSchema.parse({ companyName: "Acme Ltd" });
+    expect(prospect.companySize).toBe("UNKNOWN");
+    expect(prospect.opportunities).toEqual(["UNKNOWN"]);
+    expect(prospect.potentialServices).toEqual([]);
+    expect(prospect.fit).toBe("UNKNOWN");
+    expect(prospect.priority).toBe("MEDIUM");
+    expect(prospect.contactQuality).toBe("UNKNOWN");
+
+    const offer = offerCreateSchema.parse({ name: "Audit", summary: "Site audit" });
+    expect(offer.targetIndustries).toEqual([]);
+    expect(offer.targetServices).toEqual([]);
+    expect(offer.active).toBe(true);
+
+    const sequence = sequenceCreateSchema.parse({ name: "Outbound" });
+    expect(sequence.status).toBe("DRAFT");
+
+    const step = sequenceStepCreateSchema.parse({
+      stepOrder: 1,
+      delayDays: 0,
+      subjectTemplate: "Hello",
+      bodyTemplate: "Body",
+    });
+    expect(step.channel).toBe("EMAIL");
+  });
+
+  it("uses human-readable stage labels in rejected transition reasons and avoids prototype lookups in humanLabel", () => {
+    const manualReject = validateStageTransition("NEW", "FOLLOW_UP");
+    expect(manualReject.allowed).toBe(false);
+    expect(manualReject.reason).toBe("Transition from New to Follow-up is not permitted");
+    expect(manualReject.reason).not.toContain("_");
+
+    const systemReject = validateStageTransition("FOLLOW_UP", "QUALIFIED", { isSystem: true });
+    expect(systemReject.allowed).toBe(false);
+    expect(systemReject.reason).toBe("System transition from Follow-up to Qualified is not permitted");
+    expect(systemReject.reason).not.toContain("_");
+
+    expect(humanLabel("stage", "toString")).toBe("Tostring");
+    expect(humanLabel("opportunity", "constructor")).toBe("Constructor");
+    expect(typeof humanLabel("industry", "valueOf")).toBe("string");
   });
 });

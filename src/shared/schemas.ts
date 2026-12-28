@@ -26,14 +26,17 @@ export const contactabilitySchema = z.enum(CONTACTABILITIES);
 export const workspaceRoleSchema = z.enum(["OWNER", "ADMIN", "MEMBER"]);
 export type WorkspaceRole = z.infer<typeof workspaceRoleSchema>;
 
-export const prospectCreateSchema = z.object({
+const prospectBaseSchema = z.object({
   companyName: z.string().trim().min(1, "Company name is required").max(200),
   websiteUrl: z.string().trim().url().optional().nullable(),
   domain: z.string().trim().max(255).optional().nullable(),
   industry: industrySlugSchema.optional().nullable(),
   businessTypeId: z.string().trim().min(1).optional().nullable(),
-  companySize: companySizeSchema.optional().default("UNKNOWN"),
-  employeeCountRaw: z.union([z.number().int().nonnegative(), z.string().max(64)]).optional().nullable(),
+  companySize: companySizeSchema.optional(),
+  employeeCountRaw: z
+    .union([z.number().int().nonnegative(), z.string().max(64)])
+    .optional()
+    .nullable(),
   city: z.string().trim().max(120).optional().nullable(),
   region: z.string().trim().max(120).optional().nullable(),
   countryCode: z
@@ -44,23 +47,32 @@ export const prospectCreateSchema = z.object({
     .optional()
     .nullable(),
   market: z.string().trim().max(80).optional().nullable(),
-  opportunities: z.array(opportunitySlugSchema).optional().default(["UNKNOWN"]),
-  potentialServices: z.array(potentialServiceSlugSchema).optional().default([]),
-  fit: fitLevelSchema.optional().default("UNKNOWN"),
-  priority: priorityLevelSchema.optional().default("MEDIUM"),
+  opportunities: z.array(opportunitySlugSchema).optional(),
+  potentialServices: z.array(potentialServiceSlugSchema).optional(),
+  fit: fitLevelSchema.optional(),
+  priority: priorityLevelSchema.optional(),
   contactName: z.string().trim().max(160).optional().nullable(),
   contactRole: contactRoleSchema.optional().nullable(),
   contactEmail: z.string().trim().email().optional().nullable(),
   contactPhone: z.string().trim().max(64).optional().nullable(),
   contactLinkedinUrl: z.string().trim().url().optional().nullable(),
-  contactQuality: contactQualitySchema.optional().default("UNKNOWN"),
+  contactQuality: contactQualitySchema.optional(),
   notes: z.string().max(10_000).optional().nullable(),
   source: z.string().trim().max(120).optional().nullable(),
 });
 
+export const prospectCreateSchema = prospectBaseSchema.extend({
+  companySize: companySizeSchema.optional().default("UNKNOWN"),
+  opportunities: z.array(opportunitySlugSchema).optional().default(["UNKNOWN"]),
+  potentialServices: z.array(potentialServiceSlugSchema).optional().default([]),
+  fit: fitLevelSchema.optional().default("UNKNOWN"),
+  priority: priorityLevelSchema.optional().default("MEDIUM"),
+  contactQuality: contactQualitySchema.optional().default("UNKNOWN"),
+});
+
 export type ProspectCreateInput = z.infer<typeof prospectCreateSchema>;
 
-export const prospectUpdateSchema = prospectCreateSchema.partial().extend({
+export const prospectUpdateSchema = prospectBaseSchema.partial().extend({
   contactability: contactabilitySchema.optional(),
 });
 
@@ -99,47 +111,72 @@ export const stageTransitionSchema = z
 
 export type StageTransitionInput = z.infer<typeof stageTransitionSchema>;
 
-export const offerCreateSchema = z.object({
+const offerBaseSchema = z.object({
   name: z.string().trim().min(1, "Offer name is required").max(160),
   summary: z.string().trim().min(1, "Offer summary is required").max(2000),
-  targetIndustries: z.array(industrySlugSchema).optional().default([]),
-  targetServices: z.array(potentialServiceSlugSchema).optional().default([]),
+  targetIndustries: z.array(industrySlugSchema).optional(),
+  targetServices: z.array(potentialServiceSlugSchema).optional(),
   valueProp: z.string().trim().max(4000).optional().nullable(),
   proofPoints: z.string().trim().max(4000).optional().nullable(),
   ctaText: z.string().trim().max(300).optional().nullable(),
+  active: z.boolean().optional(),
+});
+
+export const offerCreateSchema = offerBaseSchema.extend({
+  targetIndustries: z.array(industrySlugSchema).optional().default([]),
+  targetServices: z.array(potentialServiceSlugSchema).optional().default([]),
   active: z.boolean().optional().default(true),
 });
 
 export type OfferCreateInput = z.infer<typeof offerCreateSchema>;
 
-export const offerUpdateSchema = offerCreateSchema.partial();
+export const offerUpdateSchema = offerBaseSchema.partial();
 
 export type OfferUpdateInput = z.infer<typeof offerUpdateSchema>;
 
-export const sequenceCreateSchema = z.object({
+const sequenceBaseSchema = z.object({
   name: z.string().trim().min(1, "Sequence name is required").max(160),
   description: z.string().trim().max(2000).optional().nullable(),
   offerId: z.string().trim().min(1).optional().nullable(),
-  status: z.enum(["DRAFT", "ACTIVE", "PAUSED", "ARCHIVED"]).optional().default("DRAFT"),
+  status: z.enum(["DRAFT", "ACTIVE", "PAUSED", "ARCHIVED"]).optional(),
+});
+
+export const sequenceCreateSchema = sequenceBaseSchema.extend({
+  status: z
+    .enum(["DRAFT", "ACTIVE", "PAUSED", "ARCHIVED"])
+    .optional()
+    .default("DRAFT"),
 });
 
 export type SequenceCreateInput = z.infer<typeof sequenceCreateSchema>;
 
-export const sequenceUpdateSchema = sequenceCreateSchema.partial();
+export const sequenceUpdateSchema = sequenceBaseSchema.partial();
 
 export type SequenceUpdateInput = z.infer<typeof sequenceUpdateSchema>;
 
-export const sequenceStepCreateSchema = z.object({
+const sequenceStepBaseSchema = z.object({
   stepOrder: z.number().int().min(1).max(20),
   delayDays: z.number().int().min(0).max(90),
-  subjectTemplate: z.string().trim().min(1, "Subject template is required").max(300),
-  bodyTemplate: z.string().trim().min(1, "Body template is required").max(20_000),
+  subjectTemplate: z
+    .string()
+    .trim()
+    .min(1, "Subject template is required")
+    .max(300),
+  bodyTemplate: z
+    .string()
+    .trim()
+    .min(1, "Body template is required")
+    .max(20_000),
+  channel: z.enum(["EMAIL"]).optional(),
+});
+
+export const sequenceStepCreateSchema = sequenceStepBaseSchema.extend({
   channel: z.enum(["EMAIL"]).optional().default("EMAIL"),
 });
 
 export type SequenceStepCreateInput = z.infer<typeof sequenceStepCreateSchema>;
 
-export const sequenceStepUpdateSchema = sequenceStepCreateSchema.partial();
+export const sequenceStepUpdateSchema = sequenceStepBaseSchema.partial();
 
 export type SequenceStepUpdateInput = z.infer<typeof sequenceStepUpdateSchema>;
 

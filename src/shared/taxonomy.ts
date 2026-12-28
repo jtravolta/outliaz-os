@@ -396,7 +396,7 @@ function fallbackHumanize(slug: string): string {
  */
 export function humanLabel(kind: LabelKind, slug: string): string {
   const map = LABEL_MAPS[kind];
-  if (map && slug in map) {
+  if (map && Object.hasOwn(map, slug)) {
     return map[slug];
   }
   return fallbackHumanize(slug);
