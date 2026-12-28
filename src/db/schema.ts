@@ -693,13 +693,19 @@ export const threads = sqliteTable(
     enrollmentId: text("enrollment_id").references(() => enrollments.id, {
       onDelete: "set null",
     }),
+    assignedUserId: text("assigned_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
     subject: text("subject"),
     contactEmail: text("contact_email"),
     contactEmailNormalized: text("contact_email_normalized"),
-    status: text("status", { enum: ["OPEN", "REPLIED", "SNOOZED", "CLOSED"] })
+    status: text("status", {
+      enum: ["OPEN", "WAITING", "REPLIED", "SNOOZED", "CLOSED", "BOUNCED"],
+    })
       .notNull()
       .default("OPEN"),
     lastMessageAt: text("last_message_at"),
+    lastMessagePreview: text("last_message_preview"),
     unreadCount: integer("unread_count").notNull().default(0),
     createdAt: text("created_at")
       .notNull()
@@ -715,6 +721,10 @@ export const threads = sqliteTable(
       table.lastMessageAt,
     ),
     index("threads_ws_prospect_idx").on(table.workspaceId, table.prospectId),
+    index("threads_ws_assigned_idx").on(
+      table.workspaceId,
+      table.assignedUserId,
+    ),
   ],
 );
 
@@ -738,6 +748,9 @@ export const messages = sqliteTable(
       () => sequenceSteps.id,
       { onDelete: "set null" },
     ),
+    sentByUserId: text("sent_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
     direction: text("direction", { enum: ["OUTBOUND", "INBOUND"] }).notNull(),
     channel: text("channel").notNull().default("EMAIL"),
     fromEmail: text("from_email").notNull(),
@@ -746,7 +759,9 @@ export const messages = sqliteTable(
     bodyText: text("body_text"),
     bodyHtml: text("body_html"),
     providerMessageId: text("provider_message_id"),
+    messageIdHeader: text("message_id_header"),
     inReplyTo: text("in_reply_to"),
+    referencesHeader: text("references_header"),
     status: text("status", {
       enum: [
         "QUEUED",
@@ -765,6 +780,7 @@ export const messages = sqliteTable(
     sentAt: text("sent_at"),
     receivedAt: text("received_at"),
     openedAt: text("opened_at"),
+    clickedAt: text("clicked_at"),
     bouncedAt: text("bounced_at"),
     createdAt: text("created_at")
       .notNull()

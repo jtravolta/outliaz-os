@@ -1,4 +1,5 @@
 import initialMigrationSql from "./migrations/0001_initial.sql?raw";
+import inboxMigrationSql from "./migrations/0002_inbox_threads_messages.sql?raw";
 
 function splitSqlStatements(sqlText: string): string[] {
   const withoutComments = sqlText
@@ -23,11 +24,20 @@ export async function applyMigrations(d1: D1Database): Promise<void> {
     )
     .first<{ name: string }>();
 
-  if (existing) {
-    return;
+  if (!existing) {
+    const statements = splitSqlStatements(initialMigrationSql);
+    await d1.batch(statements.map((stmt) => d1.prepare(stmt)));
   }
 
-  const statements = splitSqlStatements(initialMigrationSql);
-  const prepared = statements.map((stmt) => d1.prepare(stmt));
-  await d1.batch(prepared);
+  const threadCols = await d1
+    .prepare("PRAGMA table_info(threads)")
+    .all<{ name: string }>();
+  const hasAssignedUserId = (threadCols.results ?? []).some(
+    (col) => col.name === "assigned_user_id",
+  );
+
+  if (!hasAssignedUserId) {
+    const statements = splitSqlStatements(inboxMigrationSql);
+    await d1.batch(statements.map((stmt) => d1.prepare(stmt)));
+  }
 }

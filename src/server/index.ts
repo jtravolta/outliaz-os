@@ -5,12 +5,14 @@ import {
   type ImportChunkMessage,
 } from "./imports/consumer";
 import { authRoutes } from "./routes/auth";
+import { inboxRoutes } from "./routes/inbox";
 import { offersRoutes } from "./routes/offers";
 import { prospectsRoutes } from "./routes/prospects";
 import { enrollmentsRoutes, sequencesRoutes } from "./routes/sequences";
 import { importsRoutes, ingestRoutes, sourcesRoutes } from "./routes/sourcing";
 import { taxonomyRoutes } from "./routes/taxonomy";
 import { unsubscribeRoutes } from "./routes/unsubscribe";
+import { devWebhookRoutes, resendWebhookRoutes } from "./routes/webhooks";
 import { workspaceRoutes } from "./routes/workspace";
 export { SequenceWorkflow } from "./workflows/sequence";
 
@@ -31,6 +33,9 @@ app.route("/api/ingest", ingestRoutes);
 app.route("/api/offers", offersRoutes);
 app.route("/api/sequences", sequencesRoutes);
 app.route("/api/enrollments", enrollmentsRoutes);
+app.route("/api/inbox", inboxRoutes);
+app.route("/api/dev", devWebhookRoutes);
+app.route("/webhooks", resendWebhookRoutes);
 app.route("/u", unsubscribeRoutes);
 
 export default {
