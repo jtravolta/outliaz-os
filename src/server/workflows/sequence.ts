@@ -65,6 +65,7 @@ const SENT_MESSAGE_STATUSES = [
   "DELIVERED",
   "OPENED",
   "CLICKED",
+  "BOUNCED",
 ] as const;
 
 const MAX_DEFERRALS_PER_STEP = 30;
@@ -865,6 +866,21 @@ export async function executeSequenceStepSend(
 
   if (alreadySent) {
     if (!nextStep) {
+      await db
+        .update(enrollments)
+        .set({
+          status: "COMPLETED",
+          currentStepOrder: step.stepOrder,
+          completedAt: enrollment.completedAt ?? nowIso,
+          nextSendAt: null,
+          updatedAt: nowIso,
+        })
+        .where(
+          and(
+            eq(enrollments.id, enrollmentId),
+            eq(enrollments.workspaceId, workspaceId),
+          ),
+        );
       return {
         outcome: "completed",
         messageId: alreadySent.id,
@@ -878,6 +894,27 @@ export async function executeSequenceStepSend(
       sendWindowEnd: workspace.sendWindowEnd,
       addBusinessDays: nextStep.delayDays,
     });
+    if (
+      enrollment.currentStepOrder < nextStep.stepOrder ||
+      !enrollment.nextSendAt
+    ) {
+      await db
+        .update(enrollments)
+        .set({
+          currentStepOrder: Math.max(
+            enrollment.currentStepOrder,
+            nextStep.stepOrder,
+          ),
+          nextSendAt: enrollment.nextSendAt ?? nextRunAt.toISOString(),
+          updatedAt: nowIso,
+        })
+        .where(
+          and(
+            eq(enrollments.id, enrollmentId),
+            eq(enrollments.workspaceId, workspaceId),
+          ),
+        );
+    }
     return {
       outcome: "sent",
       nextRunAt,
@@ -1215,13 +1252,13 @@ export async function executeSequenceStepSend(
 interface SerializedStepPlan {
   active: boolean;
   startStepOrder: number;
-  initialWakeAtIso: string | null;
+  initialWakeAtMs: number | null;
   steps: Array<{ stepOrder: number; delayDays: number }>;
 }
 
 interface SerializedStepOutcome {
   outcome: "sent" | "deferred" | "stopped" | "completed";
-  nextRunAtIso: string | null;
+  nextRunAtMs: number | null;
   reason: string | null;
   messageId: string | null;
   threadId: string | null;
@@ -1255,7 +1292,7 @@ export class SequenceWorkflow extends WorkflowEntrypoint<
           return {
             active: false,
             startStepOrder: 1,
-            initialWakeAtIso: null,
+            initialWakeAtMs: null,
             steps: [],
           };
         }
@@ -1286,7 +1323,7 @@ export class SequenceWorkflow extends WorkflowEntrypoint<
           return {
             active: false,
             startStepOrder: enrollment.currentStepOrder,
-            initialWakeAtIso: null,
+            initialWakeAtMs: null,
             steps: [],
           };
         }
@@ -1304,8 +1341,8 @@ export class SequenceWorkflow extends WorkflowEntrypoint<
         return {
           active: true,
           startStepOrder: enrollment.currentStepOrder,
-          initialWakeAtIso:
-            target.getTime() > now.getTime() ? target.toISOString() : null,
+          initialWakeAtMs:
+            target.getTime() > now.getTime() ? target.getTime() : null,
           steps: remaining,
         };
       },
@@ -1315,15 +1352,15 @@ export class SequenceWorkflow extends WorkflowEntrypoint<
       return;
     }
 
-    let pendingWakeAtIso: string | null = plan.initialWakeAtIso;
+    let pendingWakeAtMs: number | null = plan.initialWakeAtMs;
 
     for (const seqStep of plan.steps) {
-      if (pendingWakeAtIso) {
-        const wakeMs = Date.parse(pendingWakeAtIso);
-        if (!Number.isNaN(wakeMs) && wakeMs > Date.now()) {
-          await step.sleepUntil(`wait-for-step-${seqStep.stepOrder}`, wakeMs);
-        }
-        pendingWakeAtIso = null;
+      if (pendingWakeAtMs !== null) {
+        await step.sleepUntil(
+          `wait-for-step-${seqStep.stepOrder}`,
+          pendingWakeAtMs,
+        );
+        pendingWakeAtMs = null;
       }
 
       let advanced = false;
@@ -1332,15 +1369,29 @@ export class SequenceWorkflow extends WorkflowEntrypoint<
           `execute-step-${seqStep.stepOrder}-attempt-${attempt}`,
           async () => {
             const db = createDb(this.env.DB);
+            const stepNow = new Date();
             const res = await executeSequenceStepSend(this.env, db, {
               workspaceId,
               enrollmentId,
               stepPosition: seqStep.stepOrder,
+              now: stepNow,
               appOrigin,
             });
+            let nextRunAtMs: number | null = null;
+            if (res.outcome === "sent" && res.nextRunAt) {
+              const targetMs = res.nextRunAt.getTime();
+              nextRunAtMs = targetMs > stepNow.getTime() ? targetMs : null;
+            } else if (res.outcome === "deferred") {
+              const rawMs = res.nextRunAt
+                ? res.nextRunAt.getTime()
+                : Number.NaN;
+              nextRunAtMs = Number.isNaN(rawMs)
+                ? stepNow.getTime() + ONE_HOUR_MS
+                : Math.max(rawMs, stepNow.getTime() + 60_000);
+            }
             return {
               outcome: res.outcome,
-              nextRunAtIso: res.nextRunAt ? res.nextRunAt.toISOString() : null,
+              nextRunAtMs,
               reason: res.reason ?? null,
               messageId: res.messageId ?? null,
               threadId: res.threadId ?? null,
@@ -1353,30 +1404,49 @@ export class SequenceWorkflow extends WorkflowEntrypoint<
         }
 
         if (result.outcome === "sent") {
-          pendingWakeAtIso = result.nextRunAtIso;
+          pendingWakeAtMs = result.nextRunAtMs;
           advanced = true;
           break;
         }
 
-        // Deferred: sleep until next eligible time and retry
-        const parsedDeferMs = result.nextRunAtIso
-          ? Date.parse(result.nextRunAtIso)
-          : Number.NaN;
-        const wakeAtMs = Number.isNaN(parsedDeferMs)
-          ? Date.now() + ONE_HOUR_MS
-          : Math.max(parsedDeferMs, Date.now() + 60_000);
-        await step.sleepUntil(
-          `defer-step-${seqStep.stepOrder}-attempt-${attempt}`,
-          wakeAtMs,
-        );
+        // Deferred: sleep until deterministic timestamp computed inside step.do
+        if (result.nextRunAtMs !== null) {
+          await step.sleepUntil(
+            `defer-step-${seqStep.stepOrder}-attempt-${attempt}`,
+            result.nextRunAtMs,
+          );
+        }
       }
 
       if (!advanced) {
-        log("warn", "workflow.sequence.max_deferrals_reached", {
-          workspaceId,
-          enrollmentId,
-          stepOrder: seqStep.stepOrder,
-        });
+        await step.do(
+          `pause-max-deferrals-step-${seqStep.stepOrder}`,
+          async () => {
+            const db = createDb(this.env.DB);
+            const pausedAtIso = new Date().toISOString();
+            await db
+              .update(enrollments)
+              .set({
+                status: "PAUSED",
+                pausedAt: pausedAtIso,
+                nextSendAt: null,
+                updatedAt: pausedAtIso,
+              })
+              .where(
+                and(
+                  eq(enrollments.id, enrollmentId),
+                  eq(enrollments.workspaceId, workspaceId),
+                  eq(enrollments.status, "ACTIVE"),
+                ),
+              );
+            log("warn", "workflow.sequence.max_deferrals_reached", {
+              workspaceId,
+              enrollmentId,
+              stepOrder: seqStep.stepOrder,
+            });
+            return { paused: true };
+          },
+        );
         return;
       }
     }

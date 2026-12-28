@@ -235,7 +235,7 @@ sequencesRoutes.patch("/:id", async (c) => {
   }
 
   const data = parsed.data;
-  if (data.status === "ACTIVE" || data.status === "PAUSED") {
+  if (data.status !== undefined && data.status !== existing.status) {
     if (session.role !== "OWNER" && session.role !== "ADMIN") {
       return c.json({ error: "Forbidden" }, 403);
     }
@@ -1061,31 +1061,55 @@ enrollmentsRoutes.post("/:id/resume", async (c) => {
   }
 
   const nowIso = new Date().toISOString();
-  await db
-    .update(enrollments)
-    .set({
-      status: "ACTIVE",
-      pausedAt: null,
-      updatedAt: nowIso,
-    })
-    .where(
-      and(
-        eq(enrollments.id, id),
-        eq(enrollments.workspaceId, session.workspaceId),
-      ),
+  try {
+    await db
+      .update(enrollments)
+      .set({
+        status: "ACTIVE",
+        pausedAt: null,
+        updatedAt: nowIso,
+      })
+      .where(
+        and(
+          eq(enrollments.id, id),
+          eq(enrollments.workspaceId, session.workspaceId),
+        ),
+      );
+  } catch (err) {
+    log("warn", "enrollment.resume.conflict", {
+      workspaceId: session.workspaceId,
+      enrollmentId: id,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return c.json(
+      {
+        error: "Prospect already has an active enrollment",
+        missing: ["Prospect already has an active enrollment"],
+      },
+      422,
     );
+  }
 
   if (c.env.SEQUENCE_WORKFLOW) {
-    let resumed = false;
+    let activeInstanceExists = false;
     if (existing.workflowInstanceId) {
       try {
         const instance = await c.env.SEQUENCE_WORKFLOW.get(
           existing.workflowInstanceId,
         );
         const statusInfo = await instance.status();
-        if (statusInfo.status === "paused" || statusInfo.status === "waitingForPause") {
+        if (
+          statusInfo.status === "paused" ||
+          statusInfo.status === "waitingForPause"
+        ) {
           await instance.resume();
-          resumed = true;
+          activeInstanceExists = true;
+        } else if (
+          statusInfo.status === "running" ||
+          statusInfo.status === "waiting" ||
+          statusInfo.status === "queued"
+        ) {
+          activeInstanceExists = true;
         }
       } catch (err) {
         log("warn", "enrollment.workflow_resume_failed", {
@@ -1095,7 +1119,10 @@ enrollmentsRoutes.post("/:id/resume", async (c) => {
         });
       }
     }
-    if (!resumed && typeof c.env.SEQUENCE_WORKFLOW.create === "function") {
+    if (
+      !activeInstanceExists &&
+      typeof c.env.SEQUENCE_WORKFLOW.create === "function"
+    ) {
       try {
         const origin = new URL(c.req.url).origin;
         const newInstanceId = `${id}_r_${randomHex(4)}`;

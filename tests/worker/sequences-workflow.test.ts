@@ -23,6 +23,7 @@ import {
   getMockSentEmails,
   registerMockReceivedEmail,
   renderEmailTemplate,
+  resolveTrackingSecret,
   signUnsubscribeToken,
   verifyUnsubscribeToken,
 } from "../../src/server/email/resend";
@@ -1542,5 +1543,271 @@ describe("Task 7: Offers, Sequences, Resend Delivery & SequenceWorkflow", () => 
         )
       ).status,
     ).toBe(404);
+  });
+
+  it("blocks MEMBER from changing sequence status via PATCH (ARCHIVED/DRAFT -> 403) and allows ADMIN/OWNER", async () => {
+    const testEnv = makeTestEnv();
+    const ws = await seedWorkspaceWithActors("ws_a", "alpha", "Alpha Agency");
+
+    const seqRes = await apiFetch(
+      "/api/sequences",
+      {
+        method: "POST",
+        cookie: ws.owner.cookie,
+        body: { name: "RBAC Status Seq" },
+      },
+      testEnv,
+    );
+    const { sequence } = (await seqRes.json()) as { sequence: { id: string } };
+
+    // MEMBER cannot archive via PATCH
+    const memberArchive = await apiFetch(
+      `/api/sequences/${sequence.id}`,
+      {
+        method: "PATCH",
+        cookie: ws.member.cookie,
+        body: { status: "ARCHIVED" },
+      },
+      testEnv,
+    );
+    expect(memberArchive.status).toBe(403);
+
+    // MEMBER can still rename without changing status
+    const memberRename = await apiFetch(
+      `/api/sequences/${sequence.id}`,
+      {
+        method: "PATCH",
+        cookie: ws.member.cookie,
+        body: { name: "RBAC Renamed Seq", status: "DRAFT" },
+      },
+      testEnv,
+    );
+    expect(memberRename.status).toBe(200);
+
+    // ADMIN can archive via PATCH
+    const adminArchive = await apiFetch(
+      `/api/sequences/${sequence.id}`,
+      {
+        method: "PATCH",
+        cookie: ws.admin.cookie,
+        body: { status: "ARCHIVED" },
+      },
+      testEnv,
+    );
+    expect(adminArchive.status).toBe(200);
+    expect(
+      ((await adminArchive.json()) as { sequence: { status: string } }).sequence
+        .status,
+    ).toBe("ARCHIVED");
+
+    // MEMBER cannot revert ARCHIVED -> DRAFT via PATCH
+    const memberRevert = await apiFetch(
+      `/api/sequences/${sequence.id}`,
+      {
+        method: "PATCH",
+        cookie: ws.member.cookie,
+        body: { status: "DRAFT" },
+      },
+      testEnv,
+    );
+    expect(memberRevert.status).toBe(403);
+  });
+
+  it("reconciles un-updated ACTIVE enrollment to COMPLETED during alreadySent crash recovery with 0 duplicate emails, counts BOUNCED in caps, prevents duplicate workflow spawn on resume, and domain-separates fallback tracking secret", async () => {
+    const db = createDb(env.DB);
+    const ws = await seedWorkspaceWithActors("ws_a", "alpha", "Alpha Agency", {
+      sendingEnabled: true,
+      dailySendCap: 1,
+      hourlySendCap: 10,
+      domainVerifiedAt: "2026-12-01T00:00:00.000Z",
+    });
+
+    // 1. Domain-separated fallback tracking secret
+    const fallbackEnv = makeTestEnv({
+      TRACKING_SECRET: undefined,
+      BETTER_AUTH_SECRET: undefined,
+    });
+    const derivedSecret = resolveTrackingSecret(fallbackEnv);
+    expect(derivedSecret).not.toBe(TEST_ENCRYPTION_KEY);
+    expect(derivedSecret).toContain("outliaz:unsubscribe:v1:");
+
+    // 2. Track workflow.create calls on resume when existing workflow is already running
+    let createCalls = 0;
+    const mockWorkflow = {
+      async create(opts: { id?: string }) {
+        createCalls += 1;
+        return { id: opts.id ?? `wf_${createCalls}` };
+      },
+      async get(id: string) {
+        return {
+          id,
+          async status() {
+            return { status: "running" };
+          },
+          async pause() {},
+          async resume() {},
+          async terminate() {},
+        };
+      },
+    } as unknown as Workflow;
+    const wfEnv = makeTestEnv({ SEQUENCE_WORKFLOW: mockWorkflow });
+
+    const seqRes = await apiFetch(
+      "/api/sequences",
+      {
+        method: "POST",
+        cookie: ws.owner.cookie,
+        body: { name: "Recovery Seq" },
+      },
+      wfEnv,
+    );
+    const { sequence } = (await seqRes.json()) as { sequence: { id: string } };
+    const stepRes = await apiFetch(
+      `/api/sequences/${sequence.id}/steps`,
+      {
+        method: "POST",
+        cookie: ws.owner.cookie,
+        body: {
+          stepOrder: 1,
+          delayDays: 0,
+          subjectTemplate: "Final step",
+          bodyTemplate: "Final step body",
+        },
+      },
+      wfEnv,
+    );
+    const { step } = (await stepRes.json()) as { step: { id: string } };
+    await apiFetch(
+      `/api/sequences/${sequence.id}/activate`,
+      { method: "POST", cookie: ws.owner.cookie },
+      wfEnv,
+    );
+
+    const pRec = await seedQualifiedProspect("ws_a", ws.dentistBusinessTypeId, {
+      id: "prs_crash_rec",
+      contactEmail: "crash@dental.test",
+    });
+    const enrollRes = await apiFetch(
+      `/api/sequences/${sequence.id}/enroll`,
+      {
+        method: "POST",
+        cookie: ws.owner.cookie,
+        body: { prospectId: pRec },
+      },
+      wfEnv,
+    );
+    const { enrollment } = (await enrollRes.json()) as {
+      enrollment: { id: string };
+    };
+    expect(createCalls).toBe(1);
+
+    // Pause then resume while existing workflow reports "running" -> must NOT call create() again
+    await apiFetch(
+      `/api/enrollments/${enrollment.id}/pause`,
+      { method: "POST", cookie: ws.owner.cookie },
+      wfEnv,
+    );
+    const resumeRes = await apiFetch(
+      `/api/enrollments/${enrollment.id}/resume`,
+      { method: "POST", cookie: ws.owner.cookie },
+      wfEnv,
+    );
+    expect(resumeRes.status).toBe(200);
+    expect(createCalls).toBe(1);
+
+    // 3. Simulate crash after writing final-step message (status SENT), while enrollment stayed ACTIVE
+    // Note: raise dailySendCap to 5 for crash recovery check so cap doesn't defer before idempotency check
+    await db
+      .update(workspaces)
+      .set({ dailySendCap: 5 })
+      .where(eq(workspaces.id, "ws_a"));
+
+    await db.insert(threads).values({
+      id: "thr_crash_1",
+      workspaceId: "ws_a",
+      prospectId: pRec,
+      enrollmentId: enrollment.id,
+      subject: "Final step",
+      status: "OPEN",
+    });
+    await db.insert(messages).values({
+      id: "msg_crash_1",
+      workspaceId: "ws_a",
+      threadId: "thr_crash_1",
+      prospectId: pRec,
+      enrollmentId: enrollment.id,
+      sequenceStepId: step.id,
+      direction: "OUTBOUND",
+      fromEmail: "sam@agency.com",
+      toEmail: "crash@dental.test",
+      subject: "Final step",
+      bodyText: "Final step body",
+      status: "SENT",
+      sentAt: "2026-12-28T09:00:00.000Z",
+    });
+
+    const recResult = await executeSequenceStepSend(wfEnv, db, {
+      workspaceId: "ws_a",
+      enrollmentId: enrollment.id,
+      stepPosition: 1,
+      now: new Date("2026-12-28T10:00:00.000Z"),
+    });
+    expect(recResult.outcome).toBe("completed");
+    expect(recResult.messageId).toBe("msg_crash_1");
+    expect(getMockSentEmails()).toHaveLength(0);
+
+    const [reconciled] = await db
+      .select()
+      .from(enrollments)
+      .where(eq(enrollments.id, enrollment.id));
+    expect(reconciled.status).toBe("COMPLETED");
+    expect(reconciled.completedAt).toBeTruthy();
+    expect(reconciled.nextSendAt).toBeNull();
+
+    // 4. Verify BOUNCED outbound messages count toward workspace daily cap
+    await db
+      .update(workspaces)
+      .set({ dailySendCap: 2 })
+      .where(eq(workspaces.id, "ws_a"));
+    await db.insert(messages).values({
+      id: "msg_bounced_1",
+      workspaceId: "ws_a",
+      threadId: "thr_crash_1",
+      direction: "OUTBOUND",
+      fromEmail: "sam@agency.com",
+      toEmail: "bad@invalid.test",
+      subject: "Bounced",
+      bodyText: "Bounced",
+      status: "BOUNCED",
+      sentAt: "2026-12-28T09:30:00.000Z",
+    });
+
+    const pCap = await seedQualifiedProspect("ws_a", ws.dentistBusinessTypeId, {
+      id: "prs_bounce_cap",
+      contactEmail: "cap@dental.test",
+    });
+    const enrCap = (
+      (await (
+        await apiFetch(
+          `/api/sequences/${sequence.id}/enroll`,
+          {
+            method: "POST",
+            cookie: ws.owner.cookie,
+            body: { prospectId: pCap },
+          },
+          wfEnv,
+        )
+      ).json()) as { enrollment: { id: string } }
+    ).enrollment;
+
+    // 1 SENT + 1 BOUNCED = 2 === dailySendCap (2) -> deferred with 0 sends
+    const capRes = await executeSequenceStepSend(wfEnv, db, {
+      workspaceId: "ws_a",
+      enrollmentId: enrCap.id,
+      stepPosition: 1,
+      now: new Date("2026-12-28T10:15:00.000Z"),
+    });
+    expect(capRes.outcome).toBe("deferred");
+    expect(getMockSentEmails()).toHaveLength(0);
   });
 });

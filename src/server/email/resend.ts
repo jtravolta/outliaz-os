@@ -209,13 +209,17 @@ function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 export function resolveTrackingSecret(env: Env): string {
-  const secret =
-    env.TRACKING_SECRET || env.BETTER_AUTH_SECRET || env.APP_ENCRYPTION_KEY;
-  if (secret && secret.trim().length > 0) {
-    return secret;
+  if (env.TRACKING_SECRET && env.TRACKING_SECRET.trim().length > 0) {
+    return env.TRACKING_SECRET;
+  }
+  if (env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.trim().length > 0) {
+    return `outliaz:unsubscribe:v1:auth:${env.BETTER_AUTH_SECRET}`;
+  }
+  if (env.APP_ENCRYPTION_KEY && env.APP_ENCRYPTION_KEY.trim().length > 0) {
+    return `outliaz:unsubscribe:v1:vault:${env.APP_ENCRYPTION_KEY}`;
   }
   if (env.MOCK_PROVIDERS === "true") {
-    return "outliaz-mock-tracking-secret";
+    return "outliaz:unsubscribe:v1:mock";
   }
   throw new Error("TRACKING_SECRET is not configured");
 }
