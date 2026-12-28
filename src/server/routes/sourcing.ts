@@ -16,6 +16,7 @@ import {
   buildImportR2Key,
   type ImportChunkMessage,
   ingestSingleLead,
+  insertRowErrorsBatched,
   loadWorkspaceIngestSets,
   processImportChunk,
   type StoredImportConfig,
@@ -32,6 +33,7 @@ import {
 import { type AppEnv, requireSession } from "../middleware/session";
 
 const PREVIEW_ROW_LIMIT = 200;
+const mappingRecordSchema = z.record(z.string(), z.string());
 
 const uploadJsonSchema = z.object({
   filename: z.string().trim().min(1).max(255),
@@ -48,7 +50,7 @@ const confirmImportSchema = z.object({
     .optional()
     .nullable()
     .or(z.literal("").transform(() => null)),
-  mapping: z.record(z.string(), z.string()),
+  mapping: mappingRecordSchema,
 });
 
 const createSourceSchema = z.object({
@@ -249,22 +251,24 @@ importsRoutes.post("/upload", async (c) => {
     columnMappingJson: JSON.stringify(storedConfig),
   });
 
-  // Persist any initial parse errors so errors.csv includes them
-  for (const err of parsed.parseErrors) {
-    const errHash = await sha256Hex(
-      `${session.workspaceId}:${batchId}:parse:${err.line}`,
+  // Persist any initial parse errors in batches so errors.csv includes them
+  if (parsed.parseErrors.length > 0) {
+    const parseErrorRows = await Promise.all(
+      parsed.parseErrors.map(async (err) => {
+        const errHash = await sha256Hex(
+          `${session.workspaceId}:${batchId}:parse:${err.line}`,
+        );
+        return {
+          id: `ierr_${errHash.slice(0, 24)}`,
+          workspaceId: session.workspaceId,
+          batchId,
+          rowNumber: err.line,
+          rawRowJson: err.raw ?? null,
+          errorMessage: err.reason,
+        };
+      }),
     );
-    await db
-      .insert(importRowErrors)
-      .values({
-        id: `ierr_${errHash.slice(0, 24)}`,
-        workspaceId: session.workspaceId,
-        batchId,
-        rowNumber: err.line,
-        rawRowJson: err.raw ?? null,
-        errorMessage: err.reason,
-      })
-      .onConflictDoNothing();
+    await insertRowErrorsBatched(db, parseErrorRows);
   }
 
   return c.json(
@@ -516,12 +520,27 @@ sourcesRoutes.post("/", async (c) => {
   const db = createDb(c.env.DB);
   const id = `src_${randomHex(12)}`;
   const nowIso = new Date().toISOString();
-  const configJson =
-    parsed.data.configJson !== undefined
-      ? parsed.data.configJson
-      : parsed.data.config
-        ? JSON.stringify(parsed.data.config)
-        : null;
+  let configJson: string | null = null;
+  if (parsed.data.configJson !== undefined && parsed.data.configJson !== null) {
+    try {
+      const parsedConfig: unknown = JSON.parse(parsed.data.configJson);
+      if (
+        typeof parsedConfig !== "object" ||
+        parsedConfig === null ||
+        Array.isArray(parsedConfig)
+      ) {
+        return c.json(
+          { error: "configJson must be a valid JSON object" },
+          400,
+        );
+      }
+      configJson = JSON.stringify(parsedConfig);
+    } catch {
+      return c.json({ error: "configJson must be valid JSON" }, 400);
+    }
+  } else if (parsed.data.config) {
+    configJson = JSON.stringify(parsed.data.config);
+  }
 
   const [source] = await db
     .insert(leadSources)
@@ -610,9 +629,21 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
     );
   }
 
-  const sourceConfig: Record<string, unknown> = source.configJson
-    ? (JSON.parse(source.configJson) as Record<string, unknown>)
-    : {};
+  let sourceConfig: Record<string, unknown> = {};
+  if (source.configJson) {
+    try {
+      const parsedCfg: unknown = JSON.parse(source.configJson);
+      if (
+        typeof parsedCfg === "object" &&
+        parsedCfg !== null &&
+        !Array.isArray(parsedCfg)
+      ) {
+        sourceConfig = parsedCfg as Record<string, unknown>;
+      }
+    } catch {
+      return c.json({ error: "Lead source has invalid configJson" }, 400);
+    }
+  }
   const datasetId =
     parsedBody.data.datasetId ??
     (typeof sourceConfig.datasetId === "string"
@@ -621,6 +652,10 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
 
   const runId = `run_${randomHex(12)}`;
   const startedAt = new Date().toISOString();
+  const runScope = and(
+    eq(sourceRuns.id, runId),
+    eq(sourceRuns.workspaceId, session.workspaceId),
+  );
 
   await db.insert(sourceRuns).values({
     id: runId,
@@ -646,7 +681,7 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
           errorMessage: "Encryption key not configured",
           completedAt: new Date().toISOString(),
         })
-        .where(eq(sourceRuns.id, runId));
+        .where(runScope);
       return c.json({ error: "Server encryption key is not configured" }, 500);
     }
 
@@ -665,7 +700,7 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
           errorMessage: "APIFY_TOKEN credential is not configured",
           completedAt: new Date().toISOString(),
         })
-        .where(eq(sourceRuns.id, runId));
+        .where(runScope);
       return c.json(
         { error: "APIFY_TOKEN credential is not configured for this workspace" },
         400,
@@ -680,7 +715,7 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
           errorMessage: "Missing Apify datasetId",
           completedAt: new Date().toISOString(),
         })
-        .where(eq(sourceRuns.id, runId));
+        .where(runScope);
       return c.json(
         { error: "Missing datasetId in request or source configuration" },
         400,
@@ -704,7 +739,7 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
           errorMessage: `Apify API error (${resp.status}): ${errText.slice(0, 300)}`,
           completedAt: new Date().toISOString(),
         })
-        .where(eq(sourceRuns.id, runId));
+        .where(runScope);
       return c.json(
         { error: `Apify dataset fetch failed with status ${resp.status}` },
         502,
@@ -720,7 +755,7 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
           errorMessage: "Apify dataset response was not a JSON array",
           completedAt: new Date().toISOString(),
         })
-        .where(eq(sourceRuns.id, runId));
+        .where(runScope);
       return c.json({ error: "Apify dataset response was not an array" }, 502);
     }
 
@@ -740,7 +775,7 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
         errorMessage: "Apify dataset exceeds 10 MB limit",
         completedAt: new Date().toISOString(),
       })
-      .where(eq(sourceRuns.id, runId));
+      .where(runScope);
     return c.json({ error: "Apify dataset exceeds maximum size of 10 MB" }, 413);
   }
   if (items.length > MAX_IMPORT_ROWS) {
@@ -751,7 +786,7 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
         errorMessage: `Apify dataset exceeds ${MAX_IMPORT_ROWS} row limit`,
         completedAt: new Date().toISOString(),
       })
-      .where(eq(sourceRuns.id, runId));
+      .where(runScope);
     return c.json(
       { error: `Apify dataset exceeds maximum limit of ${MAX_IMPORT_ROWS} rows` },
       400,
@@ -819,10 +854,15 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
     await c.env.IMPORT_QUEUE.send(msg);
   }
 
+  const inlineParam = c.req.query("inline");
+  const shouldRunInline =
+    inlineParam === "true" ||
+    (inlineParam !== "false" && c.env.MOCK_PROVIDERS === "true");
+
   let createdCount = 0;
   let duplicateCount = 0;
 
-  if (c.env.MOCK_PROVIDERS === "true" || c.req.query("inline") === "true") {
+  if (shouldRunInline) {
     for (const msg of chunks) {
       const stats = await processImportChunk(c.env, msg);
       createdCount += stats.imported;
@@ -830,27 +870,23 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
     }
   }
 
-  const completedAt = new Date().toISOString();
+  const nowIso = new Date().toISOString();
+  const isCompletedNow = shouldRunInline || totalChunks === 0;
   const [updatedRun] = await db
     .update(sourceRuns)
     .set({
-      status:
-        c.env.MOCK_PROVIDERS === "true" ||
-        c.req.query("inline") === "true" ||
-        totalChunks === 0
-          ? "COMPLETED"
-          : "QUEUED",
+      status: isCompletedNow ? "COMPLETED" : "QUEUED",
       discoveredCount: items.length,
       createdCount,
       duplicateCount,
-      completedAt,
+      completedAt: isCompletedNow ? nowIso : null,
     })
-    .where(eq(sourceRuns.id, runId))
+    .where(runScope)
     .returning();
 
   await db
     .update(leadSources)
-    .set({ lastRunAt: completedAt, updatedAt: completedAt })
+    .set({ lastRunAt: nowIso, updatedAt: nowIso })
     .where(
       and(
         eq(leadSources.id, source.id),
@@ -865,6 +901,7 @@ sourcesRoutes.post("/apify/:sourceId/run", async (c) => {
       discoveredCount: items.length,
       createdCount,
       duplicateCount,
+      chunks,
     },
     200,
   );
@@ -930,25 +967,29 @@ ingestRoutes.post("/leads/:workspaceId", async (c) => {
     return c.json({ error: "Invalid JSON payload" }, 400);
   }
 
-  let leadsArray: Array<Record<string, unknown>>;
+  let rawLeadsArray: unknown[];
   let explicitMapping: Record<string, string> | undefined;
   let sourceId: string | null = null;
   let targetCountry: string | null = null;
 
   if (Array.isArray(parsedJson)) {
-    leadsArray = parsedJson.filter(
-      (item): item is Record<string, unknown> =>
-        typeof item === "object" && item !== null && !Array.isArray(item),
-    );
+    rawLeadsArray = parsedJson;
   } else if (typeof parsedJson === "object" && parsedJson !== null) {
     const obj = parsedJson as Record<string, unknown>;
     if (Array.isArray(obj.leads)) {
-      leadsArray = obj.leads.filter(
-        (item): item is Record<string, unknown> =>
-          typeof item === "object" && item !== null && !Array.isArray(item),
-      );
-      if (obj.mapping && typeof obj.mapping === "object") {
-        explicitMapping = obj.mapping as Record<string, string>;
+      rawLeadsArray = obj.leads;
+      if (obj.mapping !== undefined && obj.mapping !== null) {
+        const parsedMapping = mappingRecordSchema.safeParse(obj.mapping);
+        if (!parsedMapping.success) {
+          return c.json(
+            {
+              error: "Invalid mapping payload",
+              details: parsedMapping.error.flatten(),
+            },
+            400,
+          );
+        }
+        explicitMapping = parsedMapping.data;
       }
       if (typeof obj.sourceId === "string" && obj.sourceId.trim()) {
         sourceId = obj.sourceId.trim();
@@ -957,13 +998,13 @@ ingestRoutes.post("/leads/:workspaceId", async (c) => {
         targetCountry = obj.targetCountry.trim();
       }
     } else {
-      leadsArray = [obj];
+      rawLeadsArray = [obj];
     }
   } else {
     return c.json({ error: "Expected a lead object or leads array" }, 400);
   }
 
-  if (leadsArray.length > MAX_IMPORT_ROWS) {
+  if (rawLeadsArray.length > MAX_IMPORT_ROWS) {
     return c.json(
       { error: `Payload exceeds maximum limit of ${MAX_IMPORT_ROWS} leads` },
       400,
@@ -1003,8 +1044,18 @@ ingestRoutes.post("/leads/:workspaceId", async (c) => {
   const prospectIds: string[] = [];
   const errors: Array<{ index: number; reason: string }> = [];
 
-  for (let i = 0; i < leadsArray.length; i++) {
-    const res = await ingestSingleLead(ctx, leadsArray[i], explicitMapping);
+  for (let i = 0; i < rawLeadsArray.length; i++) {
+    const item = rawLeadsArray[i];
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      invalid += 1;
+      errors.push({ index: i, reason: "Expected a lead object" });
+      continue;
+    }
+    const res = await ingestSingleLead(
+      ctx,
+      item as Record<string, unknown>,
+      explicitMapping,
+    );
     if (res.outcome === "imported") {
       imported += 1;
       prospectIds.push(res.prospectId);

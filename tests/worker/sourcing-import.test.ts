@@ -6,6 +6,7 @@ import { applyMigrations } from "../../src/db/migrate-helper";
 import {
   importBatches,
   prospects,
+  sourceRuns,
   suppressions,
   users,
   workspaceCredentials,
@@ -639,5 +640,238 @@ describe("R2 Lead Imports, Queue Consumer, Apify Connector & Signed Ingest", () 
     expect(batch.status).toBe("COMPLETED");
     expect(batch.createdCount).toBe(210);
     expect(batch.processedRows).toBe(210);
+  });
+
+  it("merges concurrent multi-chunk (>500 rows) imports via CAS without lost updates", async () => {
+    const lines = ["name,email,ignored_col,extra_col"];
+    for (let i = 1; i <= 520; i++) {
+      lines.push(`Clinic ${i},c${i}@clinic.test,secret_${i},tag_${i}`);
+    }
+
+    const uploadRes = await apiFetch(
+      "/api/imports/upload",
+      {
+        method: "POST",
+        cookie: wsA.cookie,
+        body: {
+          filename: "multi-chunk.csv",
+          format: "csv",
+          content: lines.join("\n"),
+        },
+      },
+      testEnv,
+    );
+    expect(uploadRes.status).toBe(201);
+    const { batchId, suggestedMapping } = (await uploadRes.json()) as {
+      batchId: string;
+      suggestedMapping: Record<string, string>;
+    };
+
+    const confirmRes = await apiFetch(
+      `/api/imports/${batchId}/confirm`,
+      {
+        method: "POST",
+        cookie: wsA.cookie,
+        body: {
+          mapping: { ...suggestedMapping, ignored_col: "ignore" },
+        },
+      },
+      testEnv,
+    );
+    expect(confirmRes.status).toBe(200);
+    const { chunks } = (await confirmRes.json()) as {
+      chunks: Array<{
+        workspaceId: string;
+        batchId: string;
+        chunkIndex: number;
+        startRow: number;
+        endRow: number;
+      }>;
+    };
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]).toMatchObject({ chunkIndex: 0, startRow: 0, endRow: 500 });
+    expect(chunks[1]).toMatchObject({ chunkIndex: 1, startRow: 500, endRow: 520 });
+
+    // Run both chunks concurrently to exercise CAS merge
+    const [res0, res1] = await Promise.all([
+      processImportChunk(testEnv, chunks[0]),
+      processImportChunk(testEnv, chunks[1]),
+    ]);
+    expect(res0.imported).toBe(500);
+    expect(res1.imported).toBe(20);
+
+    const db = createDb(env.DB);
+    const [batchRow] = await db
+      .select()
+      .from(importBatches)
+      .where(eq(importBatches.id, batchId));
+    expect(batchRow.status).toBe("COMPLETED");
+    expect(batchRow.processedRows).toBe(520);
+    expect(batchRow.createdCount).toBe(520);
+    expect(batchRow.completedAt).not.toBeNull();
+
+    // Verify "ignore" mapping was omitted from sourceMetadataJson while extra_col was kept
+    const [sample] = await db
+      .select()
+      .from(prospects)
+      .where(
+        and(
+          eq(prospects.workspaceId, wsA.workspaceId),
+          eq(prospects.contactEmailNormalized, "c1@clinic.test"),
+        ),
+      );
+    const meta = JSON.parse(sample.sourceMetadataJson ?? "{}");
+    expect(meta.extra_col).toBe("tag_1");
+    expect(meta.ignored_col).toBeUndefined();
+  });
+
+  it("transitions async Apify source_runs from QUEUED (completedAt null) to COMPLETED after chunk finishes", async () => {
+    const db = createDb(env.DB);
+
+    // Reject invalid configJson on POST /api/sources
+    const badCfgRes = await apiFetch(
+      "/api/sources",
+      {
+        method: "POST",
+        cookie: wsA.cookie,
+        body: { name: "Bad Config", kind: "APIFY", configJson: "{not-json" },
+      },
+      testEnv,
+    );
+    expect(badCfgRes.status).toBe(400);
+
+    const createRes = await apiFetch(
+      "/api/sources",
+      {
+        method: "POST",
+        cookie: wsA.cookie,
+        body: {
+          name: "Async Apify Source",
+          kind: "APIFY",
+          configJson: JSON.stringify({ datasetId: "ds_async_1" }),
+        },
+      },
+      testEnv,
+    );
+    expect(createRes.status).toBe(201);
+    const { source } = (await createRes.json()) as { source: { id: string } };
+
+    // Pre-seed one duplicate email so duplicateCount === 1 and createdCount === 2
+    await db.insert(prospects).values({
+      id: "prs_existing_dup",
+      workspaceId: wsA.workspaceId,
+      businessName: "Existing Dental",
+      contactEmail: "frontdesk@clearviewdental.test",
+      contactEmailNormalized: "frontdesk@clearviewdental.test",
+      stage: "NEW",
+      fit: "UNKNOWN",
+      contactability: "OK",
+    });
+
+    const runRes = await apiFetch(
+      `/api/sources/apify/${source.id}/run?inline=false`,
+      {
+        method: "POST",
+        cookie: wsA.cookie,
+        body: {},
+      },
+      testEnv,
+    );
+    expect(runRes.status).toBe(200);
+    const runData = (await runRes.json()) as {
+      run: { id: string; status: string; completedAt: string | null };
+      chunks: Array<{
+        workspaceId: string;
+        batchId: string;
+        chunkIndex: number;
+        startRow: number;
+        endRow: number;
+      }>;
+    };
+    expect(runData.run.status).toBe("QUEUED");
+    expect(runData.run.completedAt).toBeNull();
+    expect(runData.chunks).toHaveLength(1);
+
+    // Run queued chunk consumer
+    await processImportChunk(testEnv, runData.chunks[0]);
+
+    const [completedRun] = await db
+      .select()
+      .from(sourceRuns)
+      .where(
+        and(
+          eq(sourceRuns.id, runData.run.id),
+          eq(sourceRuns.workspaceId, wsA.workspaceId),
+        ),
+      );
+    expect(completedRun.status).toBe("COMPLETED");
+    expect(completedRun.completedAt).not.toBeNull();
+    expect(completedRun.createdCount).toBe(2);
+    expect(completedRun.duplicateCount).toBe(1);
+  });
+
+  it("validates webhook mapping and counts non-object leads entries as invalid", async () => {
+    const db = createDb(env.DB);
+    const secret = "whsec_validation_test_secret";
+    const encrypted = await encryptSecret(secret, TEST_ENCRYPTION_KEY);
+
+    await db.insert(workspaceCredentials).values({
+      id: "cred_wh_val",
+      workspaceId: wsA.workspaceId,
+      kind: "WEBHOOK_INGEST_SECRET",
+      ciphertext: encrypted.ciphertext,
+      iv: encrypted.iv,
+      maskedPreview: encrypted.maskedPreview,
+    });
+
+    // Invalid mapping value -> 400
+    const badMapBody = JSON.stringify({
+      leads: [{ name: "Valid Co" }],
+      mapping: { name: 123 },
+    });
+    const badMapRes = await apiFetch(
+      `/api/ingest/leads/${wsA.workspaceId}`,
+      {
+        method: "POST",
+        rawBody: badMapBody,
+        headers: {
+          "content-type": "application/json",
+          "x-outliaz-signature": await signHmacSha256Hex(secret, badMapBody),
+        },
+      },
+      testEnv,
+    );
+    expect(badMapRes.status).toBe(400);
+
+    // Non-object entries in leads array are counted as invalid instead of dropped
+    const mixedBody = JSON.stringify({
+      leads: [
+        { business_name: "Good Lead", email: "good@lead.test" },
+        "not-an-object",
+        null,
+        ["an", "array"],
+      ],
+    });
+    const mixedRes = await apiFetch(
+      `/api/ingest/leads/${wsA.workspaceId}`,
+      {
+        method: "POST",
+        rawBody: mixedBody,
+        headers: {
+          "content-type": "application/json",
+          "x-outliaz-signature": await signHmacSha256Hex(secret, mixedBody),
+        },
+      },
+      testEnv,
+    );
+    expect(mixedRes.status).toBe(200);
+    const mixedData = (await mixedRes.json()) as {
+      imported: number;
+      invalid: number;
+      errors: Array<{ index: number; reason: string }>;
+    };
+    expect(mixedData.imported).toBe(1);
+    expect(mixedData.invalid).toBe(3);
+    expect(mixedData.errors.map((e) => e.index)).toEqual([1, 2, 3]);
   });
 });

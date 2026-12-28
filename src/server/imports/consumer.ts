@@ -1,10 +1,11 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { createDb, type DrizzleD1 } from "../../db/client";
 import {
   importBatches,
   importRowErrors,
   prospectOpportunities,
   prospects,
+  sourceRuns,
   suppressions,
 } from "../../db/schema";
 import { deriveCompanySize } from "../../shared/gates";
@@ -50,6 +51,11 @@ export interface StoredImportConfig {
 
 const EMAIL_BASIC_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ISO2_REGEX = /^[A-Za-z]{2}$/;
+const ID_PRELOAD_BATCH_SIZE = 50;
+const PROSPECT_INSERT_BATCH_SIZE = 20;
+const OPP_INSERT_BATCH_SIZE = 25;
+const ERROR_INSERT_BATCH_SIZE = 15;
+const MAX_CAS_ATTEMPTS = 12;
 
 export function normalizeDomain(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -94,6 +100,7 @@ export interface IngestContext {
   suppressedEmails: Set<string>;
   existingEmails: Set<string>;
   existingPlaceIds: Set<string>;
+  existingProspectIds?: Set<string>;
   sourceId?: string | null;
   sourceRunId?: string | null;
   targetCountry?: string | null;
@@ -101,6 +108,15 @@ export interface IngestContext {
 
 export type IngestRowOutcome =
   | { outcome: "imported"; prospectId: string }
+  | { outcome: "already_imported"; prospectId: string }
+  | { outcome: "duplicate"; reason: string }
+  | { outcome: "skipped"; reason: string }
+  | { outcome: "invalid"; reason: string };
+
+type ProspectInsertRow = typeof prospects.$inferInsert;
+
+type PreparedLeadOutcome =
+  | { outcome: "ready"; row: ProspectInsertRow }
   | { outcome: "already_imported"; prospectId: string }
   | { outcome: "duplicate"; reason: string }
   | { outcome: "skipped"; reason: string }
@@ -145,12 +161,34 @@ export async function loadWorkspaceIngestSets(
   return { suppressedEmails, existingEmails, existingPlaceIds };
 }
 
-export async function ingestSingleLead(
+async function preloadExistingProspectIds(
+  db: DrizzleD1,
+  workspaceId: string,
+  ids: string[],
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let i = 0; i < ids.length; i += ID_PRELOAD_BATCH_SIZE) {
+    const batch = ids.slice(i, i + ID_PRELOAD_BATCH_SIZE);
+    if (batch.length === 0) continue;
+    const rows = await db
+      .select({ id: prospects.id })
+      .from(prospects)
+      .where(
+        and(eq(prospects.workspaceId, workspaceId), inArray(prospects.id, batch)),
+      );
+    for (const r of rows) {
+      found.add(r.id);
+    }
+  }
+  return found;
+}
+
+function prepareLeadForInsert(
   ctx: IngestContext,
   rawData: Record<string, unknown>,
   mapping?: Record<string, string>,
   deterministicProspectId?: string,
-): Promise<IngestRowOutcome> {
+): PreparedLeadOutcome {
   const effectiveMapping =
     mapping && Object.keys(mapping).length > 0
       ? mapping
@@ -161,7 +199,10 @@ export async function ingestSingleLead(
 
   for (const [sourceKey, value] of Object.entries(rawData)) {
     const target = effectiveMapping[sourceKey];
-    if (target && target !== "ignore") {
+    if (target === "ignore") {
+      continue;
+    }
+    if (target) {
       if (canonical[target] === undefined || canonical[target] === "") {
         canonical[target] = value;
       }
@@ -220,20 +261,9 @@ export async function ingestSingleLead(
   const employeeCount = parseEmployeeCountInt(rawEmployees);
   const companySize = deriveCompanySize(rawEmployees);
 
-  // If deterministic ID is provided (batch import), check if this exact row was already imported
-  if (deterministicProspectId) {
-    const [already] = await ctx.db
-      .select({ id: prospects.id })
-      .from(prospects)
-      .where(
-        and(
-          eq(prospects.workspaceId, ctx.workspaceId),
-          eq(prospects.id, deterministicProspectId),
-        ),
-      );
-    if (already) {
-      return { outcome: "already_imported", prospectId: already.id };
-    }
+  // Check preloaded deterministic prospect IDs for partial-chunk retry idempotency
+  if (deterministicProspectId && ctx.existingProspectIds?.has(deterministicProspectId)) {
+    return { outcome: "already_imported", prospectId: deterministicProspectId };
   }
 
   // Skip suppressed emails
@@ -263,8 +293,12 @@ export async function ingestSingleLead(
   const sourceMetadataJson =
     Object.keys(unmatched).length > 0 ? JSON.stringify(unmatched) : null;
 
-  try {
-    await ctx.db.insert(prospects).values({
+  if (contactEmailNormalized) ctx.existingEmails.add(contactEmailNormalized);
+  if (externalPlaceId) ctx.existingPlaceIds.add(externalPlaceId);
+
+  return {
+    outcome: "ready",
+    row: {
       id: prospectId,
       workspaceId: ctx.workspaceId,
       businessName,
@@ -292,10 +326,50 @@ export async function ingestSingleLead(
       sourceMetadataJson,
       createdAt: nowIso,
       updatedAt: nowIso,
-    });
+    },
+  };
+}
+
+function isUniqueConstraintError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("UNIQUE");
+}
+
+export async function ingestSingleLead(
+  ctx: IngestContext,
+  rawData: Record<string, unknown>,
+  mapping?: Record<string, string>,
+  deterministicProspectId?: string,
+): Promise<IngestRowOutcome> {
+  if (deterministicProspectId && !ctx.existingProspectIds) {
+    const [already] = await ctx.db
+      .select({ id: prospects.id })
+      .from(prospects)
+      .where(
+        and(
+          eq(prospects.workspaceId, ctx.workspaceId),
+          eq(prospects.id, deterministicProspectId),
+        ),
+      );
+    if (already) {
+      return { outcome: "already_imported", prospectId: already.id };
+    }
+  }
+
+  const prepared = prepareLeadForInsert(
+    ctx,
+    rawData,
+    mapping,
+    deterministicProspectId,
+  );
+  if (prepared.outcome !== "ready") {
+    return prepared;
+  }
+
+  try {
+    await ctx.db.insert(prospects).values(prepared.row);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("UNIQUE") || msg.includes("constraint")) {
+    if (isUniqueConstraintError(err)) {
       return { outcome: "duplicate", reason: "Duplicate prospect in workspace" };
     }
     throw err;
@@ -305,15 +379,23 @@ export async function ingestSingleLead(
     .insert(prospectOpportunities)
     .values({
       workspaceId: ctx.workspaceId,
-      prospectId,
+      prospectId: prepared.row.id,
       opportunitySlug: "UNKNOWN",
     })
     .onConflictDoNothing();
 
-  if (contactEmailNormalized) ctx.existingEmails.add(contactEmailNormalized);
-  if (externalPlaceId) ctx.existingPlaceIds.add(externalPlaceId);
+  return { outcome: "imported", prospectId: prepared.row.id };
+}
 
-  return { outcome: "imported", prospectId };
+export async function insertRowErrorsBatched(
+  db: DrizzleD1,
+  rows: Array<typeof importRowErrors.$inferInsert>,
+): Promise<void> {
+  for (let i = 0; i < rows.length; i += ERROR_INSERT_BATCH_SIZE) {
+    const chunk = rows.slice(i, i + ERROR_INSERT_BATCH_SIZE);
+    if (chunk.length === 0) continue;
+    await db.insert(importRowErrors).values(chunk).onConflictDoNothing();
+  }
 }
 
 export function buildImportR2Key(workspaceId: string, batchId: string): string {
@@ -378,13 +460,35 @@ export async function processImportChunk(
   const parsed = parseImportFile(rawText, config.format ?? "csv");
   const slice = parsed.rows.slice(msg.startRow, msg.endRow);
 
-  const sets = await loadWorkspaceIngestSets(db, msg.workspaceId);
+  // Precompute deterministic IDs and preload existing IDs in bulk (<= 50 params/query)
+  const deterministicIds = await Promise.all(
+    slice.map(async (row) => {
+      const detHash = await sha256Hex(
+        `${msg.workspaceId}:${msg.batchId}:${row.line}`,
+      );
+      return {
+        prospectId: `prs_${detHash.slice(0, 24)}`,
+        errorId: `ierr_${detHash.slice(0, 24)}`,
+      };
+    }),
+  );
+
+  const [sets, existingProspectIds] = await Promise.all([
+    loadWorkspaceIngestSets(db, msg.workspaceId),
+    preloadExistingProspectIds(
+      db,
+      msg.workspaceId,
+      deterministicIds.map((d) => d.prospectId),
+    ),
+  ]);
+
   const ctx: IngestContext = {
     db,
     workspaceId: msg.workspaceId,
     suppressedEmails: sets.suppressedEmails,
     existingEmails: sets.existingEmails,
     existingPlaceIds: sets.existingPlaceIds,
+    existingProspectIds,
     sourceId: config.sourceId ?? null,
     sourceRunId: config.sourceRunId ?? null,
     targetCountry: config.targetCountry ?? null,
@@ -395,20 +499,23 @@ export async function processImportChunk(
   let invalid = 0;
   let skipped = 0;
 
-  for (const row of slice) {
-    const detHash = await sha256Hex(
-      `${msg.workspaceId}:${msg.batchId}:${row.line}`,
-    );
-    const deterministicProspectId = `prs_${detHash.slice(0, 24)}`;
+  const prospectsToInsert: ProspectInsertRow[] = [];
+  const errorsToInsert: Array<typeof importRowErrors.$inferInsert> = [];
 
-    const result = await ingestSingleLead(
+  for (let i = 0; i < slice.length; i++) {
+    const row = slice[i];
+    const det = deterministicIds[i];
+
+    const result = prepareLeadForInsert(
       ctx,
       row.data,
       config.mapping,
-      deterministicProspectId,
+      det.prospectId,
     );
 
-    if (result.outcome === "imported" || result.outcome === "already_imported") {
+    if (result.outcome === "ready") {
+      prospectsToInsert.push(result.row);
+    } else if (result.outcome === "already_imported") {
       imported += 1;
     } else if (result.outcome === "duplicate") {
       duplicates += 1;
@@ -416,86 +523,205 @@ export async function processImportChunk(
       skipped += 1;
     } else {
       invalid += 1;
-      const errId = `ierr_${detHash.slice(0, 24)}`;
-      await db
-        .insert(importRowErrors)
-        .values({
-          id: errId,
-          workspaceId: msg.workspaceId,
-          batchId: msg.batchId,
-          rowNumber: row.line,
-          rawRowJson: JSON.stringify(row.data),
-          errorMessage: result.reason,
-        })
-        .onConflictDoNothing();
+      errorsToInsert.push({
+        id: det.errorId,
+        workspaceId: msg.workspaceId,
+        batchId: msg.batchId,
+        rowNumber: row.line,
+        rawRowJson: JSON.stringify(row.data),
+        errorMessage: result.reason,
+      });
     }
   }
 
-  // Re-read latest batch config before writing completed chunk stats to avoid clobbering concurrent chunks
-  const [latestBatch] = await db
-    .select()
-    .from(importBatches)
-    .where(
-      and(
-        eq(importBatches.id, msg.batchId),
-        eq(importBatches.workspaceId, msg.workspaceId),
-      ),
-    );
+  // Batch-insert prospects using db.batch (1 row per statement keeps params well under D1's 100-param limit)
+  // with individual fallback on UNIQUE conflict so partial chunks never fail.
+  const insertedProspectIds: string[] = [];
+  for (let i = 0; i < prospectsToInsert.length; i += PROSPECT_INSERT_BATCH_SIZE) {
+    const subBatch = prospectsToInsert.slice(i, i + PROSPECT_INSERT_BATCH_SIZE);
+    if (subBatch.length === 0) continue;
 
-  const latestConfig: StoredImportConfig = latestBatch?.columnMappingJson
-    ? (JSON.parse(latestBatch.columnMappingJson) as StoredImportConfig)
-    : config;
-  const mergedCompleted = {
-    ...(latestConfig.completedChunks ?? {}),
-    [chunkKey]: {
-      processed: slice.length,
-      imported,
-      duplicates,
-      invalid,
-      skipped,
-    },
-  };
-
-  let totalProcessed = 0;
-  let totalImported = 0;
-  let totalDuplicates = 0;
-  let totalInvalid = latestConfig.parseErrorCount ?? 0;
-
-  for (const stats of Object.values(mergedCompleted)) {
-    totalProcessed += stats.processed;
-    totalImported += stats.imported;
-    totalDuplicates += stats.duplicates;
-    totalInvalid += stats.invalid;
+    try {
+      const statements = subBatch.map((row) => db.insert(prospects).values(row));
+      await db.batch(
+        statements as [
+          (typeof statements)[number],
+          ...(typeof statements)[number][],
+        ],
+      );
+      for (const row of subBatch) {
+        insertedProspectIds.push(row.id);
+        imported += 1;
+      }
+    } catch (err) {
+      if (!isUniqueConstraintError(err)) {
+        throw err;
+      }
+      for (const row of subBatch) {
+        try {
+          await db.insert(prospects).values(row);
+          insertedProspectIds.push(row.id);
+          imported += 1;
+        } catch (innerErr) {
+          if (isUniqueConstraintError(innerErr)) {
+            duplicates += 1;
+          } else {
+            throw innerErr;
+          }
+        }
+      }
+    }
   }
 
-  const totalChunks = latestConfig.totalChunks ?? 1;
-  const isDone =
-    Object.keys(mergedCompleted).length >= totalChunks ||
-    totalProcessed >= batch.totalRows;
-  const nowIso = new Date().toISOString();
+  // Batch-insert default UNKNOWN opportunity rows (3 params/row * 25 = 75 params)
+  for (let i = 0; i < insertedProspectIds.length; i += OPP_INSERT_BATCH_SIZE) {
+    const oppSlice = insertedProspectIds.slice(i, i + OPP_INSERT_BATCH_SIZE);
+    if (oppSlice.length === 0) continue;
+    await db
+      .insert(prospectOpportunities)
+      .values(
+        oppSlice.map((prospectId) => ({
+          workspaceId: msg.workspaceId,
+          prospectId,
+          opportunitySlug: "UNKNOWN",
+        })),
+      )
+      .onConflictDoNothing();
+  }
 
-  await db
-    .update(importBatches)
-    .set({
-      status: isDone ? "COMPLETED" : "PROCESSING",
-      processedRows: totalProcessed,
-      createdCount: totalImported,
-      duplicateCount: totalDuplicates,
-      errorCount: totalInvalid,
-      columnMappingJson: JSON.stringify({
-        ...latestConfig,
-        completedChunks: mergedCompleted,
-      }),
-      completedAt: isDone ? nowIso : null,
-    })
-    .where(
-      and(
-        eq(importBatches.id, msg.batchId),
-        eq(importBatches.workspaceId, msg.workspaceId),
-      ),
+  // Batch-insert row errors (6 params/row * 15 = 90 params)
+  await insertRowErrorsBatched(db, errorsToInsert);
+
+  // Optimistic compare-and-swap (CAS) loop to prevent lost updates across concurrent chunks
+  const chunkStats: StoredChunkStats = {
+    processed: slice.length,
+    imported,
+    duplicates,
+    invalid,
+    skipped,
+  };
+
+  let isDone = false;
+  let finalTotalImported = 0;
+  let finalTotalDuplicates = 0;
+  let finalSourceRunId: string | null = null;
+  let finalNowIso = new Date().toISOString();
+  let casSucceeded = false;
+
+  for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
+    const [latestBatch] = await db
+      .select({
+        totalRows: importBatches.totalRows,
+        columnMappingJson: importBatches.columnMappingJson,
+      })
+      .from(importBatches)
+      .where(
+        and(
+          eq(importBatches.id, msg.batchId),
+          eq(importBatches.workspaceId, msg.workspaceId),
+        ),
+      );
+
+    if (!latestBatch) {
+      return { imported: 0, duplicates: 0, invalid: 0, skipped: 0 };
+    }
+
+    const prevJson = latestBatch.columnMappingJson;
+    const latestConfig: StoredImportConfig = prevJson
+      ? (JSON.parse(prevJson) as StoredImportConfig)
+      : config;
+
+    if (latestConfig.completedChunks?.[chunkKey]) {
+      return { imported: 0, duplicates: 0, invalid: 0, skipped: 0 };
+    }
+
+    const mergedCompleted: Record<string, StoredChunkStats> = {
+      ...(latestConfig.completedChunks ?? {}),
+      [chunkKey]: chunkStats,
+    };
+
+    let totalProcessed = 0;
+    let totalImported = 0;
+    let totalDuplicates = 0;
+    let totalInvalid = latestConfig.parseErrorCount ?? 0;
+
+    for (const stats of Object.values(mergedCompleted)) {
+      totalProcessed += stats.processed;
+      totalImported += stats.imported;
+      totalDuplicates += stats.duplicates;
+      totalInvalid += stats.invalid;
+    }
+
+    const totalChunks = latestConfig.totalChunks ?? 1;
+    const doneNow =
+      Object.keys(mergedCompleted).length >= totalChunks ||
+      totalProcessed >= latestBatch.totalRows;
+    const nowIso = new Date().toISOString();
+    const nextJson = JSON.stringify({
+      ...latestConfig,
+      completedChunks: mergedCompleted,
+    });
+
+    const casCondition =
+      prevJson === null
+        ? isNull(importBatches.columnMappingJson)
+        : eq(importBatches.columnMappingJson, prevJson);
+
+    const updated = await db
+      .update(importBatches)
+      .set({
+        status: doneNow ? "COMPLETED" : "PROCESSING",
+        processedRows: totalProcessed,
+        createdCount: totalImported,
+        duplicateCount: totalDuplicates,
+        errorCount: totalInvalid,
+        columnMappingJson: nextJson,
+        completedAt: doneNow ? nowIso : null,
+      })
+      .where(
+        and(
+          eq(importBatches.id, msg.batchId),
+          eq(importBatches.workspaceId, msg.workspaceId),
+          casCondition,
+        ),
+      )
+      .returning({ id: importBatches.id });
+
+    if (updated.length > 0) {
+      casSucceeded = true;
+      isDone = doneNow;
+      finalTotalImported = totalImported;
+      finalTotalDuplicates = totalDuplicates;
+      finalSourceRunId = latestConfig.sourceRunId ?? null;
+      finalNowIso = nowIso;
+      break;
+    }
+  }
+
+  if (!casSucceeded) {
+    throw new Error(
+      `Failed to commit chunk ${msg.chunkIndex} for batch ${msg.batchId} after ${MAX_CAS_ATTEMPTS} CAS attempts`,
     );
+  }
 
   if (isDone) {
+    if (finalSourceRunId) {
+      await db
+        .update(sourceRuns)
+        .set({
+          status: "COMPLETED",
+          createdCount: finalTotalImported,
+          duplicateCount: finalTotalDuplicates,
+          completedAt: finalNowIso,
+        })
+        .where(
+          and(
+            eq(sourceRuns.id, finalSourceRunId),
+            eq(sourceRuns.workspaceId, msg.workspaceId),
+          ),
+        );
+    }
+
     const errRows = await db
       .select()
       .from(importRowErrors)
