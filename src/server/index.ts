@@ -1,5 +1,3 @@
-import { WorkflowEntrypoint } from "cloudflare:workers";
-import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { Hono } from "hono";
 import { type Env, log } from "./env";
 import {
@@ -7,10 +5,14 @@ import {
   type ImportChunkMessage,
 } from "./imports/consumer";
 import { authRoutes } from "./routes/auth";
+import { offersRoutes } from "./routes/offers";
 import { prospectsRoutes } from "./routes/prospects";
+import { enrollmentsRoutes, sequencesRoutes } from "./routes/sequences";
 import { importsRoutes, ingestRoutes, sourcesRoutes } from "./routes/sourcing";
 import { taxonomyRoutes } from "./routes/taxonomy";
+import { unsubscribeRoutes } from "./routes/unsubscribe";
 import { workspaceRoutes } from "./routes/workspace";
+export { SequenceWorkflow } from "./workflows/sequence";
 
 export const app = new Hono<{ Bindings: Env }>();
 
@@ -26,15 +28,10 @@ app.route("/api/taxonomy", taxonomyRoutes);
 app.route("/api/imports", importsRoutes);
 app.route("/api/sources", sourcesRoutes);
 app.route("/api/ingest", ingestRoutes);
-
-export class SequenceWorkflow extends WorkflowEntrypoint<Env, unknown> {
-  async run(
-    event: WorkflowEvent<unknown>,
-    _step: WorkflowStep,
-  ): Promise<void> {
-    log("info", "workflow.sequence.stub", { instanceId: event.instanceId });
-  }
-}
+app.route("/api/offers", offersRoutes);
+app.route("/api/sequences", sequencesRoutes);
+app.route("/api/enrollments", enrollmentsRoutes);
+app.route("/u", unsubscribeRoutes);
 
 export default {
   fetch: app.fetch,
