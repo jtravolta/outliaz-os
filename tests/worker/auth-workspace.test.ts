@@ -489,7 +489,7 @@ describe("Multi-workspace auth, RBAC, and encrypted credential vault", () => {
       ),
     ).toBeNull();
 
-    // Google OAuth start redirects to Google with PKCE S256
+    // Google OAuth start redirects to Google with PKCE S256 and sets HttpOnly oos_oauth_state cookie
     const googleStart = await app.fetch(
       new Request("http://localhost/api/auth/google/start"),
       testEnv,
@@ -498,6 +498,67 @@ describe("Multi-workspace auth, RBAC, and encrypted credential vault", () => {
     const location = googleStart.headers.get("location") ?? "";
     expect(location).toContain("https://accounts.google.com/o/oauth2/v2/auth");
     expect(location).toContain("code_challenge_method=S256");
+    expect(location).not.toContain("access_type=offline");
+
+    const stateParam = new URL(location).searchParams.get("state");
+    expect(stateParam).toBeTruthy();
+    const startSetCookie = googleStart.headers.get("set-cookie") ?? "";
+    expect(startSetCookie).toContain(`oos_oauth_state=${stateParam}`);
+    expect(startSetCookie.toLowerCase()).toContain("httponly");
+
+    // /google/callback rejects missing oos_oauth_state cookie with 400
+    const missingCookieCb = await app.fetch(
+      new Request(
+        `http://localhost/api/auth/google/callback?code=fake_code&state=${stateParam}`,
+      ),
+      testEnv,
+    );
+    expect(missingCookieCb.status).toBe(400);
+
+    // /google/callback rejects mismatched oos_oauth_state cookie with 400 and clears cookie
+    const mismatchedCookieCb = await app.fetch(
+      new Request(
+        `http://localhost/api/auth/google/callback?code=fake_code&state=${stateParam}`,
+        {
+          headers: { cookie: "oos_oauth_state=wrong_state_value" },
+        },
+      ),
+      testEnv,
+    );
+    expect(mismatchedCookieCb.status).toBe(400);
+    expect(mismatchedCookieCb.headers.get("set-cookie") ?? "").toContain(
+      "oos_oauth_state=;",
+    );
+
+    // Magic-link tokens are single-use: re-verifying a consumed token returns 400
+    const mlReq = await app.fetch(
+      new Request("http://localhost/api/auth/magic-link", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: BOOTSTRAP_EMAIL }),
+      }),
+      testEnv,
+    );
+    const { devToken } = (await mlReq.json()) as { devToken: string };
+    const firstVerify = await app.fetch(
+      new Request("http://localhost/api/auth/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: devToken }),
+      }),
+      testEnv,
+    );
+    expect(firstVerify.status).toBe(200);
+
+    const replayVerify = await app.fetch(
+      new Request("http://localhost/api/auth/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: devToken }),
+      }),
+      testEnv,
+    );
+    expect(replayVerify.status).toBe(400);
 
     // Logout revokes session
     const logoutRes = await app.fetch(

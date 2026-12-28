@@ -92,6 +92,9 @@ authRoutes.post("/verify", async (c) => {
   return c.json({ ok: true, session: result.session }, 200);
 });
 
+const OAUTH_STATE_COOKIE_NAME = "oos_oauth_state";
+const OAUTH_STATE_MAX_AGE_SECONDS = 600;
+
 authRoutes.get("/google/start", async (c) => {
   const db = createDb(c.env.DB);
   const origin = new URL(c.req.url).origin;
@@ -102,15 +105,30 @@ authRoutes.get("/google/start", async (c) => {
     return c.json({ error: result.error }, result.status);
   }
 
+  setCookie(c, OAUTH_STATE_COOKIE_NAME, result.state, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: isHttpsRequest(c.req.url),
+    path: "/",
+    maxAge: OAUTH_STATE_MAX_AGE_SECONDS,
+  });
+
   return c.redirect(result.authUrl, 302);
 });
 
 authRoutes.get("/google/callback", async (c) => {
   const code = c.req.query("code");
   const state = c.req.query("state");
+  const cookieState = getCookie(c, OAUTH_STATE_COOKIE_NAME);
+
+  deleteCookie(c, OAUTH_STATE_COOKIE_NAME, { path: "/" });
 
   if (!code || !state) {
     return c.json({ error: "Missing OAuth code or state parameter." }, 400);
+  }
+
+  if (!cookieState || cookieState !== state) {
+    return c.json({ error: "Invalid or mismatched OAuth state." }, 400);
   }
 
   const db = createDb(c.env.DB);

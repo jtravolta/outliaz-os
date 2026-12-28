@@ -527,7 +527,6 @@ export async function startGoogleOAuth(
   url.searchParams.set("state", state);
   url.searchParams.set("code_challenge", codeChallenge);
   url.searchParams.set("code_challenge_method", "S256");
-  url.searchParams.set("access_type", "offline");
   url.searchParams.set("prompt", "select_account");
 
   return { ok: true, authUrl: url.toString(), state };

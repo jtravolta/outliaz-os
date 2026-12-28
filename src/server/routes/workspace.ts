@@ -35,11 +35,11 @@ const workspacePatchSchema = workspaceSettingsUpdateSchema.extend({
   sendingEnabled: z.boolean().optional(),
   sendWindowStart: z
     .string()
-    .regex(/^\d{2}:\d{2}$/, "Expected HH:MM")
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Expected HH:MM")
     .optional(),
   sendWindowEnd: z
     .string()
-    .regex(/^\d{2}:\d{2}$/, "Expected HH:MM")
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Expected HH:MM")
     .optional(),
   domainVerifiedAt: z.string().trim().max(64).optional().nullable(),
 });
@@ -283,6 +283,7 @@ workspaceRoutes.patch(
 
     const demotingOrDisablingOwner =
       target.role === "OWNER" &&
+      target.status === "ACTIVE" &&
       ((parsed.data.role !== undefined && parsed.data.role !== "OWNER") ||
         parsed.data.status === "DISABLED");
 
