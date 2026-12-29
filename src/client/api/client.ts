@@ -581,6 +581,14 @@ export const authApi = {
     }),
 };
 
+export interface IntegrationCheckResult {
+  id: string;
+  label: string;
+  status: "ok" | "warn" | "error" | "not_configured";
+  summary: string;
+  detail?: string;
+}
+
 export const workspaceApi = {
   get: () => apiRequest<WorkspaceResponse>("/api/workspace"),
   update: (patch: Partial<WorkspaceSummary>) =>
@@ -589,11 +597,27 @@ export const workspaceApi = {
       body: JSON.stringify(patch),
     }),
   invite: (payload: { email: string; role: "ADMIN" | "MEMBER" }) =>
-    apiRequest<{ invitation: WorkspaceInvitation & { token?: string } }>(
-      "/api/workspace/invitations",
+    apiRequest<{
+      invitation: WorkspaceInvitation & { token?: string };
+      emailSent: boolean;
+      emailError?: string | null;
+    }>("/api/workspace/invitations", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  resendInvite: (invitationId: string) =>
+    apiRequest<{
+      invitation: WorkspaceInvitation;
+      emailSent: boolean;
+      emailError?: string | null;
+    }>(`/api/workspace/invitations/${invitationId}/resend`, {
+      method: "POST",
+    }),
+  revokeInvite: (invitationId: string) =>
+    apiRequest<{ ok: true; id: string }>(
+      `/api/workspace/invitations/${invitationId}`,
       {
-        method: "POST",
-        body: JSON.stringify(payload),
+        method: "DELETE",
       },
     ),
   updateMember: (
@@ -626,6 +650,13 @@ export const workspaceApi = {
       `/api/workspace/credentials/${kind}`,
       {
         method: "DELETE",
+      },
+    ),
+  testIntegrations: () =>
+    apiRequest<{ checkedAt: string; checks: IntegrationCheckResult[] }>(
+      "/api/workspace/integrations/test",
+      {
+        method: "POST",
       },
     ),
 };

@@ -647,5 +647,204 @@ describe("Multi-workspace auth, RBAC, and encrypted credential vault", () => {
     expect(rendered.html).toContain("token=abc&amp;foo=bar");
     expect(rendered.text).toContain("token=abc&foo=bar");
   });
+
+  it("sends invitation emails via Resend, deduplicates pending invites, supports resend/revoke, and tests all integrations", async () => {
+    const testEnv = makeTestEnv();
+    const owner = await signInViaMagicLink(BOOTSTRAP_EMAIL, testEnv);
+
+    // 1. Save RESEND_API_KEY and RESEND_WEBHOOK_SECRET in workspace vault
+    await app.fetch(
+      new Request("http://localhost/api/workspace/credentials", {
+        method: "PUT",
+        headers: { "content-type": "application/json", cookie: owner.cookie },
+        body: JSON.stringify({
+          kind: "RESEND_API_KEY",
+          value: "re_live_invite_key_9999",
+        }),
+      }),
+      testEnv,
+    );
+    await app.fetch(
+      new Request("http://localhost/api/workspace/credentials", {
+        method: "PUT",
+        headers: { "content-type": "application/json", cookie: owner.cookie },
+        body: JSON.stringify({
+          kind: "RESEND_WEBHOOK_SECRET",
+          value: "whsec_valid_secret_8888",
+        }),
+      }),
+      testEnv,
+    );
+
+    const liveEnv = makeTestEnv({
+      MOCK_PROVIDERS: "false",
+      SYSTEM_FROM_EMAIL: "Outliaz OS <auth@outliaz.space>",
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) => {
+        const url = String(input);
+        if (url === "https://api.resend.com/emails") {
+          return new Response(JSON.stringify({ id: "re_inv_msg_1" }), {
+            status: 200,
+          });
+        }
+        if (url === "https://api.resend.com/domains") {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  name: "outliaz.space",
+                  status: "verified",
+                  capabilities: { sending: "enabled", receiving: "enabled" },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      });
+
+    try {
+      // 2. Invite teammate -> sends dark HTML email via Resend
+      const inv1Res = await app.fetch(
+        new Request(
+          "https://outliaz-os.oshomapraiz.workers.dev/api/workspace/invitations",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              cookie: owner.cookie,
+            },
+            body: JSON.stringify({
+              email: "teammate@outliaz.test",
+              role: "ADMIN",
+            }),
+          },
+        ),
+        liveEnv,
+      );
+      expect(inv1Res.status).toBe(201);
+      const inv1Json = (await inv1Res.json()) as {
+        invitation: { id: string; email: string; role: string };
+        emailSent: boolean;
+        emailError: string | null;
+      };
+      expect(inv1Json.emailSent).toBe(true);
+      expect(inv1Json.emailError).toBeNull();
+
+      const resendCall = fetchSpy.mock.calls.find(
+        ([u]) => String(u) === "https://api.resend.com/emails",
+      );
+      expect(resendCall).toBeTruthy();
+      const emailPayload = JSON.parse(String(resendCall?.[1]?.body)) as {
+        from: string;
+        to: string[];
+        subject: string;
+        html: string;
+        text: string;
+      };
+      expect(emailPayload.from).toBe("Outliaz OS <auth@outliaz.space>");
+      expect(emailPayload.to).toEqual(["teammate@outliaz.test"]);
+      expect(emailPayload.subject).toContain("invited to join");
+      expect(emailPayload.html).toContain("Accept invitation");
+      expect(emailPayload.html).toContain("/auth/verify?token=");
+
+      // 3. Re-inviting same email deduplicates previous pending row
+      const inv2Res = await app.fetch(
+        new Request(
+          "https://outliaz-os.oshomapraiz.workers.dev/api/workspace/invitations",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              cookie: owner.cookie,
+            },
+            body: JSON.stringify({
+              email: "teammate@outliaz.test",
+              role: "MEMBER",
+            }),
+          },
+        ),
+        liveEnv,
+      );
+      expect(inv2Res.status).toBe(201);
+      const inv2Json = (await inv2Res.json()) as {
+        invitation: { id: string };
+        emailSent: boolean;
+      };
+      expect(inv2Json.emailSent).toBe(true);
+
+      const wsRes = await app.fetch(
+        new Request("http://localhost/api/workspace", {
+          headers: { cookie: owner.cookie },
+        }),
+        liveEnv,
+      );
+      const wsJson = (await wsRes.json()) as {
+        invitations: Array<{ id: string; email: string; role: string }>;
+      };
+      const matching = wsJson.invitations.filter(
+        (i) => i.email === "teammate@outliaz.test",
+      );
+      expect(matching).toHaveLength(1);
+      expect(matching[0].role).toBe("MEMBER");
+
+      // 4. Resend pending invitation
+      const resendRes = await app.fetch(
+        new Request(
+          `https://outliaz-os.oshomapraiz.workers.dev/api/workspace/invitations/${inv2Json.invitation.id}/resend`,
+          {
+            method: "POST",
+            headers: { cookie: owner.cookie },
+          },
+        ),
+        liveEnv,
+      );
+      expect(resendRes.status).toBe(200);
+      const resendJson = (await resendRes.json()) as { emailSent: boolean };
+      expect(resendJson.emailSent).toBe(true);
+
+      // 5. Revoke pending invitation
+      const revokeRes = await app.fetch(
+        new Request(
+          `http://localhost/api/workspace/invitations/${inv2Json.invitation.id}`,
+          {
+            method: "DELETE",
+            headers: { cookie: owner.cookie },
+          },
+        ),
+        liveEnv,
+      );
+      expect(revokeRes.status).toBe(200);
+
+      // 6. Test all integrations endpoint (OWNER only, no secrets leaked)
+      const diagRes = await app.fetch(
+        new Request("http://localhost/api/workspace/integrations/test", {
+          method: "POST",
+          headers: { cookie: owner.cookie },
+        }),
+        liveEnv,
+      );
+      expect(diagRes.status).toBe(200);
+      const diagText = await diagRes.text();
+      expect(diagText).not.toContain("re_live_invite_key_9999");
+      expect(diagText).not.toContain("whsec_valid_secret_8888");
+      const diagJson = JSON.parse(diagText) as {
+        checks: Array<{ id: string; status: string; summary: string }>;
+      };
+      const byId = Object.fromEntries(diagJson.checks.map((c) => [c.id, c]));
+      expect(byId.core_db.status).toBe("ok");
+      expect(byId.RESEND_API_KEY.status).toBe("ok");
+      expect(byId.RESEND_API_KEY.summary).toContain("outliaz.space");
+      expect(byId.RESEND_WEBHOOK_SECRET.status).toBe("ok");
+      expect(byId.APIFY_TOKEN.status).toBe("not_configured");
+      expect(byId.WEBHOOK_INGEST_SECRET.status).toBe("not_configured");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });
 

@@ -1,10 +1,11 @@
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createDb } from "../../db/client";
 import {
   invitations,
   users,
+  webhookEvents,
   workspaceCredentials,
   workspaceDomains,
   workspaceMembers,
@@ -15,11 +16,15 @@ import {
   workspaceRoleSchema,
   workspaceSettingsUpdateSchema,
 } from "../../shared/schemas";
-import { normalizeEmail } from "../auth/service";
+import {
+  normalizeEmail,
+  sendWorkspaceInvitationEmail,
+} from "../auth/service";
 import {
   CREDENTIAL_KINDS,
   type CredentialKind,
   encryptSecret,
+  getWorkspaceCredential,
   randomHex,
 } from "../crypto/vault";
 import {
@@ -246,6 +251,18 @@ workspaceRoutes.post(
     const token = `invtok_${randomHex(24)}`;
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
 
+    // Remove older unaccepted invitations for the same email in this workspace
+    // so resending or re-inviting never stacks duplicate pending rows.
+    await db
+      .delete(invitations)
+      .where(
+        and(
+          eq(invitations.workspaceId, session.workspaceId),
+          eq(invitations.email, email),
+          isNull(invitations.acceptedAt),
+        ),
+      );
+
     await db.insert(invitations).values({
       id,
       workspaceId: session.workspaceId,
@@ -269,7 +286,120 @@ workspaceRoutes.post(
       .from(invitations)
       .where(eq(invitations.id, id));
 
-    return c.json({ invitation: created }, 201);
+    const [ws] = await db
+      .select({ name: workspaces.name })
+      .from(workspaces)
+      .where(eq(workspaces.id, session.workspaceId));
+
+    const origin = new URL(c.req.url).origin;
+    const delivery = await sendWorkspaceInvitationEmail(db, c.env, {
+      workspaceId: session.workspaceId,
+      workspaceName: ws?.name || "Outliaz OS",
+      inviterName: session.name || session.email,
+      recipientEmail: email,
+      role: parsed.data.role,
+      origin,
+    });
+
+    return c.json(
+      {
+        invitation: created,
+        emailSent: delivery.emailSent,
+        emailError: delivery.emailError ?? null,
+        ...(delivery.devToken ? { devToken: delivery.devToken } : {}),
+      },
+      201,
+    );
+  },
+);
+
+workspaceRoutes.post(
+  "/invitations/:invitationId/resend",
+  requireRole("OWNER", "ADMIN"),
+  async (c) => {
+    const invitationId = c.req.param("invitationId");
+    const session = c.get("session");
+    const db = createDb(c.env.DB);
+
+    const [existing] = await db
+      .select()
+      .from(invitations)
+      .where(
+        and(
+          eq(invitations.id, invitationId),
+          eq(invitations.workspaceId, session.workspaceId),
+          isNull(invitations.acceptedAt),
+        ),
+      );
+
+    if (!existing) {
+      return c.json({ error: "Pending invitation not found" }, 404);
+    }
+
+    const newExpiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
+    await db
+      .update(invitations)
+      .set({ expiresAt: newExpiresAt })
+      .where(eq(invitations.id, existing.id));
+
+    const [ws] = await db
+      .select({ name: workspaces.name })
+      .from(workspaces)
+      .where(eq(workspaces.id, session.workspaceId));
+
+    const origin = new URL(c.req.url).origin;
+    const delivery = await sendWorkspaceInvitationEmail(db, c.env, {
+      workspaceId: session.workspaceId,
+      workspaceName: ws?.name || "Outliaz OS",
+      inviterName: session.name || session.email,
+      recipientEmail: existing.email,
+      role: existing.role,
+      origin,
+    });
+
+    return c.json(
+      {
+        invitation: {
+          id: existing.id,
+          email: existing.email,
+          role: existing.role,
+          expiresAt: newExpiresAt,
+          createdAt: existing.createdAt,
+        },
+        emailSent: delivery.emailSent,
+        emailError: delivery.emailError ?? null,
+        ...(delivery.devToken ? { devToken: delivery.devToken } : {}),
+      },
+      200,
+    );
+  },
+);
+
+workspaceRoutes.delete(
+  "/invitations/:invitationId",
+  requireRole("OWNER", "ADMIN"),
+  async (c) => {
+    const invitationId = c.req.param("invitationId");
+    const session = c.get("session");
+    const db = createDb(c.env.DB);
+
+    const [existing] = await db
+      .select({ id: invitations.id })
+      .from(invitations)
+      .where(
+        and(
+          eq(invitations.id, invitationId),
+          eq(invitations.workspaceId, session.workspaceId),
+          isNull(invitations.acceptedAt),
+        ),
+      );
+
+    if (!existing) {
+      return c.json({ error: "Pending invitation not found" }, 404);
+    }
+
+    await db.delete(invitations).where(eq(invitations.id, existing.id));
+    return c.json({ ok: true, id: existing.id }, 200);
   },
 );
 
@@ -487,5 +617,310 @@ workspaceRoutes.delete(
       );
 
     return c.json({ ok: true, kind }, 200);
+  },
+);
+
+type IntegrationCheckStatus = "ok" | "warn" | "error" | "not_configured";
+
+interface IntegrationCheck {
+  id: string;
+  label: string;
+  status: IntegrationCheckStatus;
+  summary: string;
+  detail?: string;
+}
+
+workspaceRoutes.post(
+  "/integrations/test",
+  requireRole("OWNER"),
+  async (c) => {
+    const session = c.get("session");
+    const db = createDb(c.env.DB);
+    const checks: IntegrationCheck[] = [];
+    const mockMode = c.env.MOCK_PROVIDERS === "true";
+
+    // 1. Database & Vault encryption
+    const hasEncryptionKey = Boolean(c.env.APP_ENCRYPTION_KEY?.trim());
+    const [wsRow] = await db
+      .select({
+        id: workspaces.id,
+        domain: workspaces.domain,
+        domainVerifiedAt: workspaces.domainVerifiedAt,
+        sendingEnabled: workspaces.sendingEnabled,
+      })
+      .from(workspaces)
+      .where(eq(workspaces.id, session.workspaceId));
+
+    checks.push({
+      id: "core_db",
+      label: "Cloudflare D1 & Secret Vault",
+      status: wsRow && hasEncryptionKey ? "ok" : "error",
+      summary:
+        wsRow && hasEncryptionKey
+          ? "Database reachable and AES-256-GCM encryption key configured"
+          : !hasEncryptionKey
+            ? "APP_ENCRYPTION_KEY secret is missing on Worker"
+            : "Workspace record not found",
+    });
+
+    const readKeySafe = async (
+      kind: CredentialKind,
+    ): Promise<{ value: string | null; decryptError?: string }> => {
+      if (!c.env.APP_ENCRYPTION_KEY) {
+        return { value: null, decryptError: "APP_ENCRYPTION_KEY missing" };
+      }
+      try {
+        const value = await getWorkspaceCredential(
+          db,
+          session.workspaceId,
+          kind,
+          c.env.APP_ENCRYPTION_KEY,
+        );
+        return { value };
+      } catch (err) {
+        return {
+          value: null,
+          decryptError: err instanceof Error ? err.message : String(err),
+        };
+      }
+    };
+
+    // 2. Resend API (live domain + webhook check)
+    const resendCred = await readKeySafe("RESEND_API_KEY");
+    if (resendCred.decryptError) {
+      checks.push({
+        id: "RESEND_API_KEY",
+        label: "Resend API (Email Sending & Domains)",
+        status: "error",
+        summary: "Stored Resend API key could not be decrypted",
+        detail: resendCred.decryptError,
+      });
+    } else if (!resendCred.value) {
+      checks.push({
+        id: "RESEND_API_KEY",
+        label: "Resend API (Email Sending & Domains)",
+        status: "not_configured",
+        summary: "Not configured — save a Resend API key to send emails & invites",
+      });
+    } else if (mockMode) {
+      checks.push({
+        id: "RESEND_API_KEY",
+        label: "Resend API (Email Sending & Domains)",
+        status: "ok",
+        summary: "Configured (mock provider mode active)",
+      });
+    } else {
+      try {
+        const domRes = await fetch("https://api.resend.com/domains", {
+          headers: { Authorization: `Bearer ${resendCred.value}` },
+        });
+        if (!domRes.ok) {
+          checks.push({
+            id: "RESEND_API_KEY",
+            label: "Resend API (Email Sending & Domains)",
+            status: "error",
+            summary: `Resend rejected API key (HTTP ${domRes.status})`,
+            detail:
+              "Use a Resend Full Access key if you also sync domains and read inbound email bodies.",
+          });
+        } else {
+          const domJson = (await domRes.json().catch(() => null)) as {
+            data?: Array<{
+              name?: string;
+              status?: string;
+              capabilities?: { sending?: string; receiving?: string };
+            }>;
+          } | null;
+          const allDomains = Array.isArray(domJson?.data) ? domJson.data : [];
+          const verified = allDomains.filter(
+            (d) => (d.status || "").toLowerCase() === "verified",
+          );
+          const receiving = verified.filter(
+            (d) => (d.capabilities?.receiving || "").toLowerCase() === "enabled",
+          );
+          checks.push({
+            id: "RESEND_API_KEY",
+            label: "Resend API (Email Sending & Domains)",
+            status: verified.length > 0 ? "ok" : "warn",
+            summary:
+              verified.length > 0
+                ? `Connected · ${verified.length} verified domain${verified.length === 1 ? "" : "s"} (${verified.map((d) => d.name).join(", ")})`
+                : "Connected to Resend, but no verified domains yet",
+            detail:
+              receiving.length > 0
+                ? `Inbound receiving enabled on ${receiving.map((d) => d.name).join(", ")}`
+                : "Inbound receiving not enabled on any verified domain yet",
+          });
+        }
+      } catch (err) {
+        checks.push({
+          id: "RESEND_API_KEY",
+          label: "Resend API (Email Sending & Domains)",
+          status: "error",
+          summary: "Network error reaching api.resend.com",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    // 3. Resend Webhook Secret + recent webhook delivery history
+    const whCred = await readKeySafe("RESEND_WEBHOOK_SECRET");
+    const [latestWh] = await db
+      .select({
+        eventType: webhookEvents.eventType,
+        status: webhookEvents.status,
+        createdAt: webhookEvents.createdAt,
+      })
+      .from(webhookEvents)
+      .where(
+        and(
+          eq(webhookEvents.workspaceId, session.workspaceId),
+          eq(webhookEvents.provider, "RESEND"),
+        ),
+      )
+      .orderBy(desc(webhookEvents.createdAt))
+      .limit(1);
+
+    if (whCred.decryptError) {
+      checks.push({
+        id: "RESEND_WEBHOOK_SECRET",
+        label: "Resend Webhooks (Replies & Delivery Status)",
+        status: "error",
+        summary: "Stored webhook signing secret could not be decrypted",
+        detail: whCred.decryptError,
+      });
+    } else if (!whCred.value) {
+      checks.push({
+        id: "RESEND_WEBHOOK_SECRET",
+        label: "Resend Webhooks (Replies & Delivery Status)",
+        status: "not_configured",
+        summary: "Not configured — inbound replies and delivery events will be rejected",
+      });
+    } else if (!whCred.value.startsWith("whsec_")) {
+      checks.push({
+        id: "RESEND_WEBHOOK_SECRET",
+        label: "Resend Webhooks (Replies & Delivery Status)",
+        status: "warn",
+        summary: "Saved secret does not start with whsec_ — double-check Resend signing secret",
+      });
+    } else {
+      checks.push({
+        id: "RESEND_WEBHOOK_SECRET",
+        label: "Resend Webhooks (Replies & Delivery Status)",
+        status: "ok",
+        summary: latestWh
+          ? `Verified · last event ${latestWh.eventType} (${latestWh.status})`
+          : "Signing secret saved & valid format (waiting for first webhook event)",
+        detail: latestWh ? `Last received ${latestWh.createdAt}` : undefined,
+      });
+    }
+
+    // 4. Apify Token (optional)
+    const apifyCred = await readKeySafe("APIFY_TOKEN");
+    if (apifyCred.decryptError) {
+      checks.push({
+        id: "APIFY_TOKEN",
+        label: "Apify API (Lead Sourcing)",
+        status: "error",
+        summary: "Stored Apify token could not be decrypted",
+        detail: apifyCred.decryptError,
+      });
+    } else if (!apifyCred.value) {
+      checks.push({
+        id: "APIFY_TOKEN",
+        label: "Apify API (Lead Sourcing)",
+        status: "not_configured",
+        summary: "Optional · not configured yet",
+      });
+    } else if (mockMode) {
+      checks.push({
+        id: "APIFY_TOKEN",
+        label: "Apify API (Lead Sourcing)",
+        status: "ok",
+        summary: "Configured (mock provider mode active)",
+      });
+    } else {
+      try {
+        const apifyRes = await fetch("https://api.apify.com/v2/users/me", {
+          headers: { Authorization: `Bearer ${apifyCred.value}` },
+        });
+        if (!apifyRes.ok) {
+          checks.push({
+            id: "APIFY_TOKEN",
+            label: "Apify API (Lead Sourcing)",
+            status: "error",
+            summary: `Apify rejected token (HTTP ${apifyRes.status})`,
+          });
+        } else {
+          const apifyJson = (await apifyRes.json().catch(() => null)) as {
+            data?: { username?: string };
+          } | null;
+          checks.push({
+            id: "APIFY_TOKEN",
+            label: "Apify API (Lead Sourcing)",
+            status: "ok",
+            summary: apifyJson?.data?.username
+              ? `Connected as @${apifyJson.data.username}`
+              : "Connected to Apify API",
+          });
+        }
+      } catch (err) {
+        checks.push({
+          id: "APIFY_TOKEN",
+          label: "Apify API (Lead Sourcing)",
+          status: "error",
+          summary: "Network error reaching api.apify.com",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    // 5. Lead Ingest Webhook Secret (optional)
+    const ingestCred = await readKeySafe("WEBHOOK_INGEST_SECRET");
+    if (ingestCred.decryptError) {
+      checks.push({
+        id: "WEBHOOK_INGEST_SECRET",
+        label: "Lead Ingest Webhook (Zapier / Make / n8n)",
+        status: "error",
+        summary: "Stored ingest secret could not be decrypted",
+        detail: ingestCred.decryptError,
+      });
+    } else if (!ingestCred.value) {
+      checks.push({
+        id: "WEBHOOK_INGEST_SECRET",
+        label: "Lead Ingest Webhook (Zapier / Make / n8n)",
+        status: "not_configured",
+        summary: "Optional · not configured yet",
+      });
+    } else {
+      checks.push({
+        id: "WEBHOOK_INGEST_SECRET",
+        label: "Lead Ingest Webhook (Zapier / Make / n8n)",
+        status: "ok",
+        summary: "HMAC-SHA256 signing secret configured and ready",
+      });
+    }
+
+    // 6. Cloudflare Sequence Workflows binding
+    const hasWorkflow = Boolean(
+      c.env.SEQUENCE_WORKFLOW &&
+        typeof c.env.SEQUENCE_WORKFLOW.create === "function",
+    );
+    checks.push({
+      id: "sequence_workflow",
+      label: "Cloudflare Sequence Workflows",
+      status: hasWorkflow ? "ok" : "warn",
+      summary: hasWorkflow
+        ? "SequenceWorkflow binding active"
+        : "SequenceWorkflow binding unavailable in this environment",
+    });
+
+    return c.json(
+      {
+        checkedAt: new Date().toISOString(),
+        checks,
+      },
+      200,
+    );
   },
 );

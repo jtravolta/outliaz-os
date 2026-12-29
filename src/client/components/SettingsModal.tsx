@@ -3,6 +3,7 @@ import {
   ApiError,
   workspaceApi,
   type CredentialKind,
+  type IntegrationCheckResult,
   type MaskedCredential,
   type SessionContext,
   type WorkspaceInvitation,
@@ -252,6 +253,7 @@ export function SettingsModal({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"MEMBER" | "ADMIN">("MEMBER");
   const [inviting, setInviting] = useState(false);
+  const [inviteActionId, setInviteActionId] = useState<string | null>(null);
 
   // Integrations / Credentials state (OWNER only)
   const [credentials, setCredentials] = useState<
@@ -263,6 +265,10 @@ export function SettingsModal({
   const [credBusy, setCredBusy] = useState<CredentialKind | null>(null);
   const [openHelp, setOpenHelp] = useState<CredentialKind | null>(null);
   const [copiedKind, setCopiedKind] = useState<CredentialKind | null>(null);
+  const [testingIntegrations, setTestingIntegrations] = useState(false);
+  const [integrationChecks, setIntegrationChecks] = useState<
+    IntegrationCheckResult[] | null
+  >(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -308,6 +314,7 @@ export function SettingsModal({
     setCredInputs({});
     setOpenHelp(null);
     setCopiedKind(null);
+    setIntegrationChecks(null);
     void loadCredentials();
   }, [open, workspace, members, loadCredentials]);
 
@@ -389,19 +396,92 @@ export function SettingsModal({
     setInviting(true);
     setErrorMsg(null);
     try {
-      await workspaceApi.invite({
+      const res = await workspaceApi.invite({
         email: inviteEmail.trim(),
         role: inviteRole,
       });
       setInviteEmail("");
       await onWorkspaceUpdated();
-      onToast("Team invitation created");
+      if (res.emailSent) {
+        onToast(`Invitation email sent to ${res.invitation.email}`);
+      } else {
+        setErrorMsg(
+          res.emailError ||
+            "Invitation saved, but the invite email could not be sent.",
+        );
+        onToast("Invitation saved — email delivery failed");
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof ApiError ? err.message : "Unable to invite member.",
       );
     } finally {
       setInviting(false);
+    }
+  }
+
+  async function handleResendInvite(inv: WorkspaceInvitation) {
+    setInviteActionId(inv.id);
+    setErrorMsg(null);
+    try {
+      const res = await workspaceApi.resendInvite(inv.id);
+      await onWorkspaceUpdated();
+      if (res.emailSent) {
+        onToast(`Invitation resent to ${inv.email}`);
+      } else {
+        setErrorMsg(
+          res.emailError || `Could not resend invitation email to ${inv.email}.`,
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to resend invitation.",
+      );
+    } finally {
+      setInviteActionId(null);
+    }
+  }
+
+  async function handleRevokeInvite(inv: WorkspaceInvitation) {
+    setInviteActionId(inv.id);
+    setErrorMsg(null);
+    try {
+      await workspaceApi.revokeInvite(inv.id);
+      await onWorkspaceUpdated();
+      onToast(`Revoked invitation for ${inv.email}`);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to revoke invitation.",
+      );
+    } finally {
+      setInviteActionId(null);
+    }
+  }
+
+  async function handleTestIntegrations() {
+    setTestingIntegrations(true);
+    setErrorMsg(null);
+    try {
+      const res = await workspaceApi.testIntegrations();
+      setIntegrationChecks(res.checks);
+      const errCount = res.checks.filter((c) => c.status === "error").length;
+      onToast(
+        errCount === 0
+          ? "Integration checks completed"
+          : `${errCount} integration check${errCount === 1 ? "" : "s"} reported an issue`,
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to run integration checks.",
+      );
+    } finally {
+      setTestingIntegrations(false);
     }
   }
 
@@ -976,12 +1056,55 @@ export function SettingsModal({
                   >
                     Pending invitations
                   </div>
-                  {invitations.map((inv) => (
-                    <div key={inv.id} className="gate-item">
-                      <span>{inv.email}</span>
-                      <span className="stage-badge">{inv.role}</span>
-                    </div>
-                  ))}
+                  {invitations.map((inv) => {
+                    const busy = inviteActionId === inv.id;
+                    return (
+                      <div key={inv.id} className="gate-item">
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 500 }}>{inv.email}</div>
+                          <div
+                            style={{
+                              fontSize: "11.5px",
+                              color: "var(--text-muted)",
+                              marginTop: "2px",
+                            }}
+                          >
+                            Role: {inv.role}
+                          </div>
+                        </div>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            flexShrink: 0,
+                          }}
+                        >
+                          <span className="stage-badge">{inv.role}</span>
+                          {canEditWorkspace ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={busy}
+                                onClick={() => void handleResendInvite(inv)}
+                              >
+                                {busy ? "Working…" : "Resend"}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                disabled={busy}
+                                onClick={() => void handleRevokeInvite(inv)}
+                              >
+                                Revoke
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : null}
             </div>
@@ -990,21 +1113,124 @@ export function SettingsModal({
           {/* TAB 3: INTEGRATIONS (OWNER ONLY) */}
           {tab === "integrations" && isOwner ? (
             <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-              <p
+              <div
                 style={{
-                  margin: 0,
-                  fontSize: "13.5px",
-                  color: "var(--text-secondary)",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "12px",
                 }}
               >
-                Secrets are encrypted before storage and never shown in
-                plaintext again. Click{" "}
-                <span className="mono" style={{ color: "var(--text-primary)" }}>
-                  ?
-                </span>{" "}
-                on any provider for where to get the key and your workspace
-                webhook URL.
-              </p>
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: "13.5px",
+                    color: "var(--text-secondary)",
+                    flex: "1 1 280px",
+                  }}
+                >
+                  Secrets are encrypted before storage and never shown in
+                  plaintext again. Click{" "}
+                  <span className="mono" style={{ color: "var(--text-primary)" }}>
+                    ?
+                  </span>{" "}
+                  on any provider for where to get the key and your workspace
+                  webhook URL.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={testingIntegrations}
+                  onClick={() => void handleTestIntegrations()}
+                >
+                  {testingIntegrations
+                    ? "Testing connections…"
+                    : "Test all connections"}
+                </button>
+              </div>
+
+              {integrationChecks ? (
+                <div
+                  className="well"
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "10px",
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    Live connection test results
+                  </div>
+                  {integrationChecks.map((chk) => {
+                    const dotColor =
+                      chk.status === "ok"
+                        ? "var(--ok)"
+                        : chk.status === "warn"
+                          ? "var(--warn)"
+                          : chk.status === "error"
+                            ? "var(--danger)"
+                            : "var(--text-muted)";
+                    const badgeLabel =
+                      chk.status === "ok"
+                        ? "Connected"
+                        : chk.status === "warn"
+                          ? "Attention"
+                          : chk.status === "error"
+                            ? "Error"
+                            : "Not set";
+                    return (
+                      <div key={chk.id} className="gate-item">
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "8px",
+                              fontSize: "13px",
+                              fontWeight: 600,
+                            }}
+                          >
+                            <span
+                              className="status-dot"
+                              style={{ background: dotColor }}
+                              aria-hidden="true"
+                            />
+                            <span>{chk.label}</span>
+                          </div>
+                          <div
+                            style={{
+                              fontSize: "12px",
+                              color: "var(--text-secondary)",
+                              marginTop: "3px",
+                            }}
+                          >
+                            {chk.summary}
+                          </div>
+                          {chk.detail ? (
+                            <div
+                              style={{
+                                fontSize: "11.5px",
+                                color: "var(--text-muted)",
+                                marginTop: "2px",
+                              }}
+                            >
+                              {chk.detail}
+                            </div>
+                          ) : null}
+                        </div>
+                        <span className="stage-badge">{badgeLabel}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
 
               {CREDENTIAL_META.map((item) => {
                 const stored = credentials[item.kind];

@@ -18,7 +18,10 @@ import {
   sha256Hex,
 } from "../crypto/vault";
 import { type Env, log } from "../env";
-import { renderMagicLinkEmail } from "../email/templates";
+import {
+  renderMagicLinkEmail,
+  renderWorkspaceInviteEmail,
+} from "../email/templates";
 import {
   createSessionForUser,
   resolveSessionFromToken,
@@ -273,6 +276,144 @@ export async function requestMagicLink(
   }
 
   return { ok: true };
+}
+
+const INVITE_VERIFY_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+
+export interface SendWorkspaceInviteParams {
+  workspaceId: string;
+  workspaceName: string;
+  inviterName: string;
+  recipientEmail: string;
+  role: "ADMIN" | "MEMBER" | "OWNER";
+  origin: string;
+}
+
+export async function sendWorkspaceInvitationEmail(
+  db: DrizzleD1,
+  env: Env,
+  params: SendWorkspaceInviteParams,
+): Promise<{
+  emailSent: boolean;
+  emailError?: string;
+  providerMessageId?: string;
+  devToken?: string;
+}> {
+  const email = normalizeEmail(params.recipientEmail);
+  const rawToken = randomHex(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const expiresAt = new Date(Date.now() + INVITE_VERIFY_TTL_MS).toISOString();
+
+  await db.insert(verifications).values({
+    id: `ver_${randomHex(12)}`,
+    identifier: `magic:${email}`,
+    value: tokenHash,
+    expiresAt,
+  });
+
+  if (env.MOCK_PROVIDERS === "true") {
+    log("info", "workspace.invitation.mock_sent", {
+      workspaceId: params.workspaceId,
+      email,
+      role: params.role,
+    });
+    return { emailSent: true, devToken: rawToken };
+  }
+
+  let resendKey: string | null = null;
+  if (env.APP_ENCRYPTION_KEY) {
+    try {
+      resendKey = await getWorkspaceCredential(
+        db,
+        params.workspaceId,
+        "RESEND_API_KEY",
+        env.APP_ENCRYPTION_KEY,
+      );
+    } catch (err) {
+      log("warn", "workspace.invitation.key_decrypt_failed", {
+        workspaceId: params.workspaceId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  if (!resendKey) {
+    resendKey = env.SYSTEM_RESEND_API_KEY ?? null;
+  }
+
+  if (!resendKey) {
+    return {
+      emailSent: false,
+      emailError:
+        "RESEND_API_KEY is not configured. Save your Resend API key in Settings -> Integrations, then click Resend.",
+    };
+  }
+
+  const appUrl = params.origin.replace(/\/$/, "");
+  const acceptUrl = `${appUrl}/auth/verify?token=${encodeURIComponent(rawToken)}`;
+  const emailContent = renderWorkspaceInviteEmail({
+    acceptUrl,
+    recipientEmail: email,
+    workspaceName: params.workspaceName,
+    inviterName: params.inviterName,
+    role: params.role,
+    expiresIn: "7 days",
+    appUrl,
+  });
+
+  const fromAddress =
+    env.SYSTEM_FROM_EMAIL?.trim() || "Outliaz OS <auth@outliaz.space>";
+
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [email],
+        subject: emailContent.subject,
+        html: emailContent.html,
+        text: emailContent.text,
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      let detail = `Resend returned HTTP ${res.status}`;
+      try {
+        const parsed = JSON.parse(errBody) as { message?: string };
+        if (parsed.message) detail = parsed.message;
+      } catch {
+        // ignore JSON parse errors
+      }
+      log("error", "workspace.invitation.send_failed", {
+        workspaceId: params.workspaceId,
+        email,
+        status: res.status,
+        detail,
+      });
+      return { emailSent: false, emailError: detail };
+    }
+
+    const data = (await res.json().catch(() => null)) as { id?: string } | null;
+    log("info", "workspace.invitation.sent", {
+      workspaceId: params.workspaceId,
+      email,
+      role: params.role,
+      providerMessageId: data?.id ?? null,
+    });
+    return { emailSent: true, providerMessageId: data?.id };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    log("error", "workspace.invitation.send_error", {
+      workspaceId: params.workspaceId,
+      email,
+      error: message,
+    });
+    return { emailSent: false, emailError: message };
+  }
 }
 
 export interface ActivateUserParams {
