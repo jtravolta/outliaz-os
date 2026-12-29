@@ -6,6 +6,7 @@ import {
 } from "./imports/consumer";
 import { authRoutes } from "./routes/auth";
 import { inboxRoutes } from "./routes/inbox";
+import { mailboxRoutes } from "./routes/mailboxes";
 import { offersRoutes } from "./routes/offers";
 import { prospectsRoutes } from "./routes/prospects";
 import { reportsRoutes } from "./routes/reports";
@@ -26,6 +27,7 @@ app.get("/api/health", (c) => {
 
 app.route("/api/auth", authRoutes);
 app.route("/api/workspace", workspaceRoutes);
+app.route("/api/mailboxes", mailboxRoutes);
 app.route("/api/prospects", prospectsRoutes);
 app.route("/api/taxonomy", taxonomyRoutes);
 app.route("/api/imports", importsRoutes);

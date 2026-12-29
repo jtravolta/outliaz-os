@@ -4,6 +4,7 @@ import { and, asc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { createDb, type DrizzleD1 } from "../../db/client";
 import {
   enrollments,
+  mailboxes,
   messages,
   offers,
   prospectEvents,
@@ -389,12 +390,67 @@ async function resolveSeatSender(
   ownerUserId: string | null,
   workspaceName: string,
   workspaceDomain: string | null,
-): Promise<{ fromName: string; fromEmail: string } | null> {
+  enrollmentMailboxId?: string | null,
+): Promise<{
+  fromName: string;
+  fromEmail: string;
+  mailboxId: string | null;
+} | null> {
+  if (enrollmentMailboxId) {
+    const [explicitMb] = await db
+      .select()
+      .from(mailboxes)
+      .where(
+        and(
+          eq(mailboxes.id, enrollmentMailboxId),
+          eq(mailboxes.workspaceId, workspaceId),
+          eq(mailboxes.status, "ACTIVE"),
+        ),
+      );
+    if (explicitMb) {
+      return {
+        fromName: explicitMb.displayName || workspaceName,
+        fromEmail: explicitMb.email,
+        mailboxId: explicitMb.id,
+      };
+    }
+  }
+
   const candidateUserIds = [enrolledByUserId, ownerUserId].filter(
     (id): id is string => Boolean(id),
   );
 
   for (const uid of candidateUserIds) {
+    const userMailboxes = await db
+      .select()
+      .from(mailboxes)
+      .where(
+        and(
+          eq(mailboxes.workspaceId, workspaceId),
+          eq(mailboxes.ownership, "PERSONAL"),
+          eq(mailboxes.ownerUserId, uid),
+          eq(mailboxes.status, "ACTIVE"),
+        ),
+      );
+
+    const activeMatchingMailbox =
+      userMailboxes.find(
+        (m) =>
+          m.isDefault &&
+          isEmailOnWorkspaceDomain(m.email, workspaceDomain),
+      ) ??
+      userMailboxes.find((m) =>
+        isEmailOnWorkspaceDomain(m.email, workspaceDomain),
+      );
+
+    if (activeMatchingMailbox) {
+      return {
+        fromName: activeMatchingMailbox.displayName || workspaceName,
+        fromEmail: activeMatchingMailbox.email,
+        mailboxId: activeMatchingMailbox.id,
+      };
+    }
+
     const [seat] = await db
       .select({
         senderName: workspaceMembers.senderName,
@@ -419,6 +475,7 @@ async function resolveSeatSender(
       return {
         fromName: seat.senderName?.trim() || seat.userName || workspaceName,
         fromEmail: seat.senderEmail.trim(),
+        mailboxId: null,
       };
     }
   }
@@ -458,6 +515,7 @@ async function resolveSeatSender(
         prioritized[0].userName ||
         workspaceName,
       fromEmail: prioritized[0].senderEmail.trim(),
+      mailboxId: null,
     };
   }
 
@@ -465,6 +523,7 @@ async function resolveSeatSender(
     return {
       fromName: workspaceName,
       fromEmail: `outreach@${workspaceDomain.trim().toLowerCase()}`,
+      mailboxId: null,
     };
   }
 
@@ -931,6 +990,7 @@ export async function executeSequenceStepSend(
     prospect.ownerUserId,
     workspace.name,
     workspace.domain,
+    enrollment.mailboxId,
   );
 
   if (!sender) {
@@ -1076,6 +1136,7 @@ export async function executeSequenceStepSend(
       workspaceId,
       prospectId: prospect.id,
       enrollmentId: enrollment.id,
+      mailboxId: sender.mailboxId,
       subject: renderedSubject,
       contactEmail: prospect.contactEmail,
       contactEmailNormalized: prospect.contactEmailNormalized,
@@ -1089,6 +1150,7 @@ export async function executeSequenceStepSend(
     await db
       .update(threads)
       .set({
+        mailboxId: existingThread.mailboxId ?? sender.mailboxId,
         lastMessageAt: nowIso,
         updatedAt: nowIso,
       })
@@ -1105,6 +1167,7 @@ export async function executeSequenceStepSend(
     prospectId: prospect.id,
     enrollmentId: enrollment.id,
     sequenceStepId: step.id,
+    mailboxId: sender.mailboxId,
     direction: "OUTBOUND",
     channel: "EMAIL",
     fromEmail: sender.fromEmail,

@@ -3,15 +3,25 @@ import { humanLabel } from "../../shared/taxonomy";
 import {
   ApiError,
   inboxApi,
+  mailboxesApi,
   type InboxMessage,
   type InboxProspectSummary,
   type InboxThread,
+  type MailboxRecord,
+  type SessionContext,
+  type WorkspaceDomainRecord,
   type WorkspaceMember,
 } from "../api/client";
+import { ComposeEmailModal } from "../components/ComposeEmailModal";
+import { ManageAddressesModal } from "../components/ManageAddressesModal";
 
 export type InboxFilter = "all" | "unread" | "mine" | "bounces";
+type RailSelection =
+  | { kind: "scope"; scope: "all" | "mine" | "shared" }
+  | { kind: "mailbox"; mailboxId: string };
 
 export interface InboxPageProps {
+  session: SessionContext;
   members: WorkspaceMember[];
   onUnreadCountChange: (count: number) => void;
   onToast: (message: string) => void;
@@ -52,14 +62,59 @@ function getThreadStatusInfo(status: InboxThread["status"]): {
   return { label: "Closed", dot: "var(--text-muted)" };
 }
 
+function serializeSelection(sel: RailSelection): string {
+  return sel.kind === "scope" ? `scope:${sel.scope}` : `mb:${sel.mailboxId}`;
+}
+
+function parseSelection(raw: string): RailSelection {
+  if (raw.startsWith("mb:")) {
+    return { kind: "mailbox", mailboxId: raw.slice(3) };
+  }
+  const scope = raw.slice("scope:".length);
+  if (scope === "mine" || scope === "shared") {
+    return { kind: "scope", scope };
+  }
+  return { kind: "scope", scope: "all" };
+}
+
+function LockIcon() {
+  return (
+    <svg
+      width="11"
+      height="11"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3" y="11" width="18" height="11" rx="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </svg>
+  );
+}
+
 export function InboxPage({
+  session,
   members,
   onUnreadCountChange,
   onToast,
 }: InboxPageProps) {
+  const [selection, setSelection] = useState<RailSelection>({
+    kind: "scope",
+    scope: "all",
+  });
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [threads, setThreads] = useState<InboxThread[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const [mailboxes, setMailboxes] = useState<MailboxRecord[]>([]);
+  const [domains, setDomains] = useState<WorkspaceDomainRecord[]>([]);
+  const [teamRailExpanded, setTeamRailExpanded] = useState(true);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
 
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [detailThread, setDetailThread] = useState<InboxThread | null>(null);
@@ -68,6 +123,10 @@ export function InboxPage({
     useState<InboxProspectSummary | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
+  const [replyFromByThread, setReplyFromByThread] = useState<
+    Record<string, string>
+  >({});
+  const [includeSignature, setIncludeSignature] = useState(true);
   const [replyText, setReplyText] = useState("");
   const [sendingReply, setSendingReply] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
@@ -80,11 +139,72 @@ export function InboxPage({
     [members],
   );
 
+  const myAddresses = useMemo(
+    () =>
+      mailboxes.filter(
+        (m) => m.ownership === "PERSONAL" && m.ownerUserId === session.userId,
+      ),
+    [mailboxes, session.userId],
+  );
+
+  const sharedAddresses = useMemo(
+    () => mailboxes.filter((m) => m.ownership === "SHARED"),
+    [mailboxes],
+  );
+
+  const teamAddresses = useMemo(
+    () =>
+      mailboxes.filter(
+        (m) => m.ownership === "PERSONAL" && m.ownerUserId !== session.userId,
+      ),
+    [mailboxes, session.userId],
+  );
+
+  const sendableMailboxes = useMemo(
+    () => mailboxes.filter((m) => m.canSend),
+    [mailboxes],
+  );
+
+  const defaultSendableMailbox = useMemo(() => {
+    return (
+      sendableMailboxes.find(
+        (m) =>
+          m.ownership === "PERSONAL" &&
+          m.isDefault &&
+          m.status === "ACTIVE" &&
+          m.sentToday < m.dailySendCap,
+      ) ??
+      sendableMailboxes.find(
+        (m) => m.status === "ACTIVE" && m.sentToday < m.dailySendCap,
+      ) ??
+      sendableMailboxes[0] ??
+      null
+    );
+  }, [sendableMailboxes]);
+
+  const loadMailboxes = useCallback(async () => {
+    try {
+      const res = await mailboxesApi.list();
+      setMailboxes(res.mailboxes);
+      setDomains(res.domains);
+    } catch {
+      // Keep UI functional even if mailboxes endpoint is temporarily unreachable
+    }
+  }, []);
+
   const loadThreads = useCallback(
-    async (activeFilter: InboxFilter) => {
+    async (activeSelection: RailSelection, activeFilter: InboxFilter) => {
       setLoading(true);
       try {
-        const res = await inboxApi.list(activeFilter);
+        const res = await inboxApi.list({
+          filter: activeFilter,
+          scope:
+            activeSelection.kind === "scope" ? activeSelection.scope : "all",
+          mailboxId:
+            activeSelection.kind === "mailbox"
+              ? activeSelection.mailboxId
+              : null,
+        });
         setThreads(res.threads);
         onUnreadCountChange(res.unreadThreadCount);
         setSelectedThreadId((prev) => {
@@ -101,8 +221,12 @@ export function InboxPage({
   );
 
   useEffect(() => {
-    void loadThreads(filter);
-  }, [filter, loadThreads]);
+    void loadMailboxes();
+  }, [loadMailboxes]);
+
+  useEffect(() => {
+    void loadThreads(selection, filter);
+  }, [selection, filter, loadThreads]);
 
   const loadThreadDetail = useCallback(
     async (threadId: string, markRead = true) => {
@@ -125,6 +249,7 @@ export function InboxPage({
           if (refreshed) {
             onUnreadCountChange(refreshed.unreadThreadCount);
           }
+          void loadMailboxes();
         }
       } catch {
         if (detailReqRef.current === reqId) {
@@ -136,7 +261,7 @@ export function InboxPage({
         }
       }
     },
-    [onToast, onUnreadCountChange],
+    [loadMailboxes, onToast, onUnreadCountChange],
   );
 
   useEffect(() => {
@@ -148,6 +273,25 @@ export function InboxPage({
     }
     void loadThreadDetail(selectedThreadId, true);
   }, [selectedThreadId, loadThreadDetail]);
+
+  const resolvedReplyMailbox = useMemo(() => {
+    if (!detailThread) return defaultSendableMailbox;
+    const explicitId = replyFromByThread[detailThread.id];
+    if (explicitId) {
+      const found = sendableMailboxes.find((m) => m.id === explicitId);
+      if (found) return found;
+    }
+    if (detailThread.mailboxId) {
+      const threadMb = sendableMailboxes.find(
+        (m) =>
+          m.id === detailThread.mailboxId &&
+          m.status === "ACTIVE" &&
+          m.sentToday < m.dailySendCap,
+      );
+      if (threadMb) return threadMb;
+    }
+    return defaultSendableMailbox;
+  }, [detailThread, replyFromByThread, sendableMailboxes, defaultSendableMailbox]);
 
   async function handleAssignChange(nextUserId: string) {
     if (!detailThread) return;
@@ -186,12 +330,21 @@ export function InboxPage({
     setSendingReply(true);
     setReplyError(null);
     try {
-      const res = await inboxApi.reply(detailThread.id, replyText.trim());
+      const res = await inboxApi.reply(detailThread.id, replyText.trim(), {
+        mailboxId: resolvedReplyMailbox?.id,
+        includeSignature,
+      });
       setDetailMessages((prev) => [...prev, res.message]);
-      setDetailThread((prev) => (prev ? { ...prev, ...res.thread } : res.thread));
+      setDetailThread((prev) =>
+        prev ? { ...prev, ...res.thread } : res.thread,
+      );
       setReplyText("");
-      onToast("Reply sent");
-      void loadThreads(filter);
+      onToast(
+        resolvedReplyMailbox
+          ? `Reply sent from ${resolvedReplyMailbox.email}`
+          : "Reply sent",
+      );
+      void Promise.all([loadThreads(selection, filter), loadMailboxes()]);
     } catch (err) {
       setReplyError(
         err instanceof ApiError ? err.message : "Unable to send reply.",
@@ -201,54 +354,349 @@ export function InboxPage({
     }
   }
 
+  const allUnread = useMemo(
+    () => mailboxes.reduce((sum, m) => sum + (m.unreadThreadCount ?? 0), 0),
+    [mailboxes],
+  );
+  const mineUnread = useMemo(
+    () => myAddresses.reduce((sum, m) => sum + (m.unreadThreadCount ?? 0), 0),
+    [myAddresses],
+  );
+  const sharedUnread = useMemo(
+    () =>
+      sharedAddresses.reduce((sum, m) => sum + (m.unreadThreadCount ?? 0), 0),
+    [sharedAddresses],
+  );
+
+  const scopeTitle = useMemo(() => {
+    if (selection.kind === "scope") {
+      if (selection.scope === "mine") return "My Addresses";
+      if (selection.scope === "shared") return "Shared Mailboxes";
+      return "All Inboxes";
+    }
+    return (
+      mailboxes.find((m) => m.id === selection.mailboxId)?.email ?? "Mailbox"
+    );
+  }, [selection, mailboxes]);
+
+  const threadMailboxRecord = detailThread?.mailboxId
+    ? mailboxes.find((m) => m.id === detailThread.mailboxId) ?? null
+    : null;
+
+  function renderMailboxRailButton(mb: MailboxRecord) {
+    const isActive =
+      selection.kind === "mailbox" && selection.mailboxId === mb.id;
+    const unread = mb.unreadThreadCount ?? 0;
+    const remaining = Math.max(0, mb.dailySendCap - mb.sentToday);
+    const pct = Math.min(
+      100,
+      Math.round((mb.sentToday / Math.max(1, mb.dailySendCap)) * 100),
+    );
+    const dotColor =
+      mb.status === "PAUSED"
+        ? "var(--text-muted)"
+        : remaining === 0
+          ? "var(--danger)"
+          : pct >= 80
+            ? "var(--warn)"
+            : "var(--ok)";
+    const fillClass =
+      mb.status === "PAUSED"
+        ? " paused"
+        : remaining === 0
+          ? " full"
+          : pct >= 80
+            ? " warn"
+            : "";
+
+    return (
+      <button
+        key={mb.id}
+        type="button"
+        className={`rail-item${isActive ? " active" : ""}`}
+        onClick={() => setSelection({ kind: "mailbox", mailboxId: mb.id })}
+      >
+        <div className="rail-row">
+          <div className="rail-row-left">
+            <span
+              className="status-dot"
+              style={{ background: dotColor }}
+              aria-hidden="true"
+            />
+            <span className="rail-email" title={mb.email}>
+              {mb.email}
+            </span>
+            {mb.visibility === "PRIVATE" ? (
+              <span
+                style={{ color: "#fbbf24", display: "inline-flex" }}
+                title="Private mailbox"
+              >
+                <LockIcon />
+              </span>
+            ) : null}
+          </div>
+          {unread > 0 ? (
+            <span className="rail-count accent tabular">{unread}</span>
+          ) : null}
+        </div>
+        <div className="rail-meta">
+          <div className="cap-track">
+            <div className={`cap-fill${fillClass}`} style={{ width: `${pct}%` }} />
+          </div>
+          <span className="cap-text tabular">
+            {mb.status === "PAUSED"
+              ? "Paused"
+              : mb.isDefault &&
+                  mb.ownership === "PERSONAL" &&
+                  mb.ownerUserId === session.userId
+                ? `Default · ${mb.sentToday}/${mb.dailySendCap}`
+                : `${mb.sentToday}/${mb.dailySendCap}`}
+          </span>
+        </div>
+      </button>
+    );
+  }
+
   return (
     <section
       id="view-inbox"
-      style={{ display: "flex", flexDirection: "column", gap: "28px" }}
+      style={{ display: "flex", flexDirection: "column", gap: "24px" }}
     >
       <div className="page-head">
         <div>
           <h1>Reply Inbox</h1>
           <p>
-            Every prospect reply lands here in real time and automatically
-            pauses active follow-ups.
+            Manage multiple verified sending addresses per team member alongside
+            shared agency inboxes.
           </p>
         </div>
         <div className="actions">
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => void loadThreads(filter)}
+            onClick={() => setManageOpen(true)}
+          >
+            Manage addresses
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={sendableMailboxes.length === 0}
+            onClick={() => setComposeOpen(true)}
+          >
+            Compose
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              void loadThreads(selection, filter);
+              void loadMailboxes();
+            }}
           >
             Refresh
           </button>
         </div>
       </div>
 
-      <div
-        className="stage-strip"
-        role="group"
-        aria-label="Filter inbox conversations"
-      >
-        {FILTER_OPTIONS.map((opt) => {
-          const active = filter === opt.id;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              className={`stage-pill${active ? " active" : ""}`}
-              aria-pressed={active}
-              onClick={() => setFilter(opt.id)}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
+      {/* Compact Mailbox Selector for tablet/mobile (< 1160px) */}
+      <div className="inbox-mobile-mailbox-bar">
+        <label
+          htmlFor="inbox-mobile-mailbox-select"
+          className="mono"
+          style={{ fontSize: "11.5px", color: "var(--text-muted)" }}
+        >
+          MAILBOX
+        </label>
+        <select
+          id="inbox-mobile-mailbox-select"
+          className="select select-sm"
+          style={{ maxWidth: "340px" }}
+          value={serializeSelection(selection)}
+          onChange={(e) => setSelection(parseSelection(e.target.value))}
+        >
+          <option value="scope:all">All Inboxes</option>
+          <option value="scope:mine">My Addresses</option>
+          <option value="scope:shared">Shared Mailboxes</option>
+          {myAddresses.length > 0 ? (
+            <optgroup label="My Addresses">
+              {myAddresses.map((m) => (
+                <option key={m.id} value={`mb:${m.id}`}>
+                  {m.email}
+                  {m.visibility === "PRIVATE" ? " (Private)" : ""}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
+          {sharedAddresses.length > 0 ? (
+            <optgroup label="Shared">
+              {sharedAddresses.map((m) => (
+                <option key={m.id} value={`mb:${m.id}`}>
+                  {m.email}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
+          {teamAddresses.length > 0 ? (
+            <optgroup label="Team">
+              {teamAddresses.map((m) => (
+                <option key={m.id} value={`mb:${m.id}`}>
+                  {m.email}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
+        </select>
       </div>
 
-      <div className="split-2">
-        {/* Thread List */}
+      <div className="inbox-grid">
+        {/* Column 1: Mailbox Rail */}
+        <aside
+          className="surface-card mailbox-rail-wrap"
+          aria-label="Mailbox filters"
+        >
+          <div className="mailbox-rail">
+            <div className="rail-section">
+              <button
+                type="button"
+                className={`rail-item${selection.kind === "scope" && selection.scope === "all" ? " active" : ""}`}
+                onClick={() => setSelection({ kind: "scope", scope: "all" })}
+              >
+                <div className="rail-row">
+                  <span className="rail-name">All Inboxes</span>
+                  {allUnread > 0 ? (
+                    <span className="rail-count accent tabular">
+                      {allUnread}
+                    </span>
+                  ) : null}
+                </div>
+              </button>
+              <button
+                type="button"
+                className={`rail-item${selection.kind === "scope" && selection.scope === "mine" ? " active" : ""}`}
+                onClick={() => setSelection({ kind: "scope", scope: "mine" })}
+              >
+                <div className="rail-row">
+                  <span className="rail-name">My Addresses</span>
+                  {mineUnread > 0 ? (
+                    <span className="rail-count tabular">{mineUnread}</span>
+                  ) : null}
+                </div>
+              </button>
+              <button
+                type="button"
+                className={`rail-item${selection.kind === "scope" && selection.scope === "shared" ? " active" : ""}`}
+                onClick={() => setSelection({ kind: "scope", scope: "shared" })}
+              >
+                <div className="rail-row">
+                  <span className="rail-name">Shared Mailboxes</span>
+                  {sharedUnread > 0 ? (
+                    <span className="rail-count tabular">{sharedUnread}</span>
+                  ) : null}
+                </div>
+              </button>
+            </div>
+
+            <div className="rail-divider" />
+
+            <div className="rail-section">
+              <div className="rail-label">
+                <span>My Addresses ({myAddresses.length})</span>
+              </div>
+              {myAddresses.length > 0 ? (
+                myAddresses.map(renderMailboxRailButton)
+              ) : (
+                <div
+                  style={{
+                    padding: "6px 10px",
+                    fontSize: "12px",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  No personal addresses yet
+                </div>
+              )}
+            </div>
+
+            {sharedAddresses.length > 0 ? (
+              <>
+                <div className="rail-divider" />
+                <div className="rail-section">
+                  <div className="rail-label">
+                    <span>Shared ({sharedAddresses.length})</span>
+                  </div>
+                  {sharedAddresses.map(renderMailboxRailButton)}
+                </div>
+              </>
+            ) : null}
+
+            {teamAddresses.length > 0 ? (
+              <>
+                <div className="rail-divider" />
+                <div className="rail-section">
+                  <button
+                    type="button"
+                    className="rail-label"
+                    aria-expanded={teamRailExpanded}
+                    onClick={() => setTeamRailExpanded((v) => !v)}
+                  >
+                    <span>Team Addresses ({teamAddresses.length})</span>
+                    <span>{teamRailExpanded ? "−" : "+"}</span>
+                  </button>
+                  {teamRailExpanded
+                    ? teamAddresses.map(renderMailboxRailButton)
+                    : null}
+                </div>
+              </>
+            ) : null}
+
+            <div className="rail-divider" />
+
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ width: "100%" }}
+              onClick={() => setManageOpen(true)}
+            >
+              + Manage addresses
+            </button>
+          </div>
+        </aside>
+
+        {/* Column 2: Thread List */}
         <div className="surface-card" id="inboxList">
+          <div className="thread-pane-head">
+            <div className="thread-scope-row">
+              <span className="thread-scope-title">{scopeTitle}</span>
+              <span
+                className="mono"
+                style={{ fontSize: "11px", color: "var(--text-muted)" }}
+              >
+                {threads.length} {threads.length === 1 ? "thread" : "threads"}
+              </span>
+            </div>
+            <div
+              className="stage-strip"
+              role="group"
+              aria-label="Filter inbox conversations"
+            >
+              {FILTER_OPTIONS.map((opt) => {
+                const active = filter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`stage-pill${active ? " active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => setFilter(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {loading && threads.length === 0 ? (
             <div className="empty-state">
               <p>Loading conversations…</p>
@@ -362,16 +810,26 @@ export function InboxPage({
                         marginTop: "4px",
                       }}
                     >
-                      <span
-                        style={{ fontSize: "12px", color: "var(--text-muted)" }}
-                      >
-                        {thread.assignedUserName || "Unassigned"}
-                      </span>
+                      {selection.kind === "scope" && thread.mailbox ? (
+                        <span className="thread-mailbox-chip">
+                          {thread.mailbox.visibility === "PRIVATE" ? (
+                            <LockIcon />
+                          ) : null}
+                          <span>{thread.mailbox.email}</span>
+                        </span>
+                      ) : (
+                        <span
+                          style={{ fontSize: "12px", color: "var(--text-muted)" }}
+                        >
+                          {thread.assignedUserName || "Unassigned"}
+                        </span>
+                      )}
                       <span
                         style={{
                           fontSize: "11.5px",
                           color: statusInfo.dot,
                           fontWeight: 500,
+                          flexShrink: 0,
                         }}
                       >
                         {statusInfo.label}
@@ -384,7 +842,7 @@ export function InboxPage({
           )}
         </div>
 
-        {/* Conversation Detail */}
+        {/* Column 3: Conversation Detail */}
         <div
           className="surface-card panel-pad"
           id="inboxDetail"
@@ -394,8 +852,8 @@ export function InboxPage({
             <div className="empty-state">
               <h2>Select a conversation</h2>
               <p>
-                Choose a thread on the left to review the full message history,
-                reassign a team seat, or reply directly.
+                Choose a thread on the left to review message history, pick
+                which address to reply from, or reassign a team seat.
               </p>
             </div>
           ) : detailLoading && !detailThread ? (
@@ -468,17 +926,39 @@ export function InboxPage({
                   </div>
                   <div
                     style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      flexWrap: "wrap",
                       fontSize: "12.5px",
                       color: "var(--text-muted)",
-                      marginTop: "4px",
+                      marginTop: "6px",
                     }}
                   >
-                    {[
-                      detailProspect?.contactName,
-                      detailProspect?.contactEmail || detailThread.contactEmail,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    <span>
+                      {[
+                        detailProspect?.contactName,
+                        detailProspect?.contactEmail ||
+                          detailThread.contactEmail,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                    {detailThread.mailbox ? (
+                      <span
+                        className={`mini-tag${detailThread.mailbox.visibility === "PRIVATE" ? " private" : detailThread.mailbox.ownership === "SHARED" ? " shared" : ""}`}
+                      >
+                        {detailThread.mailbox.visibility === "PRIVATE" ? (
+                          <LockIcon />
+                        ) : null}
+                        {detailThread.mailbox.email}
+                        {detailThread.mailbox.ownership === "SHARED"
+                          ? " · Shared"
+                          : detailThread.mailbox.visibility === "PRIVATE"
+                            ? " · Private"
+                            : ""}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
 
@@ -522,7 +1002,10 @@ export function InboxPage({
                 }}
               >
                 {detailMessages.length === 0 ? (
-                  <div className="well" style={{ color: "var(--text-secondary)" }}>
+                  <div
+                    className="well"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
                     {detailThread.lastMessagePreview ||
                       "No messages recorded on this thread yet."}
                   </div>
@@ -542,13 +1025,23 @@ export function InboxPage({
                             alignItems: "center",
                             gap: "12px",
                             fontSize: "12.5px",
+                            flexWrap: "wrap",
                           }}
                         >
                           <div style={{ color: "var(--text-secondary)" }}>
-                            <strong style={{ color: "var(--text-primary)" }}>
-                              {isOutbound ? "You" : msg.fromEmail}
+                            <strong
+                              className="mono"
+                              style={{
+                                color: "var(--text-primary)",
+                                fontSize: "12px",
+                              }}
+                            >
+                              {msg.fromEmail}
                             </strong>{" "}
-                            <span>→ {msg.toEmail}</span>
+                            <span>→ </span>
+                            <span className="mono" style={{ fontSize: "12px" }}>
+                              {msg.toEmail}
+                            </span>
                           </div>
                           <span
                             className="tabular"
@@ -592,6 +1085,92 @@ export function InboxPage({
                     borderTop: "1px solid var(--border-hairline)",
                   }}
                 >
+                  {threadMailboxRecord && !threadMailboxRecord.canSend ? (
+                    <div className="inbox-notice info">
+                      This thread belongs to{" "}
+                      <strong className="mono">{threadMailboxRecord.email}</strong>{" "}
+                      ({threadMailboxRecord.ownerName || "teammate"}&apos;s
+                      personal address). Your reply will send from your selected
+                      address below.
+                    </div>
+                  ) : threadMailboxRecord &&
+                    threadMailboxRecord.status === "PAUSED" ? (
+                    <div className="inbox-notice warn">
+                      <strong className="mono">{threadMailboxRecord.email}</strong>{" "}
+                      is paused. Select another active address below or resume it
+                      in Manage addresses.
+                    </div>
+                  ) : threadMailboxRecord &&
+                    threadMailboxRecord.sentToday >=
+                      threadMailboxRecord.dailySendCap ? (
+                    <div className="inbox-notice warn">
+                      <strong className="mono">{threadMailboxRecord.email}</strong>{" "}
+                      reached its daily send cap ({threadMailboxRecord.sentToday}
+                      /{threadMailboxRecord.dailySendCap}). Switched to an
+                      available address below.
+                    </div>
+                  ) : null}
+
+                  {sendableMailboxes.length > 0 ? (
+                    <div className="from-bar">
+                      <div className="from-picker-wrap">
+                        <label htmlFor="inbox-from-select" className="from-label">
+                          From
+                        </label>
+                        <select
+                          id="inbox-from-select"
+                          className="select select-sm"
+                          style={{ flex: 1, minWidth: 0 }}
+                          value={resolvedReplyMailbox?.id ?? ""}
+                          onChange={(e) =>
+                            setReplyFromByThread((prev) => ({
+                              ...prev,
+                              [detailThread.id]: e.target.value,
+                            }))
+                          }
+                        >
+                          {sendableMailboxes.map((mb) => {
+                            const rem = Math.max(
+                              0,
+                              mb.dailySendCap - mb.sentToday,
+                            );
+                            const disabled = mb.status !== "ACTIVE" || rem === 0;
+                            const tag =
+                              mb.ownership === "SHARED"
+                                ? "Shared"
+                                : mb.visibility === "PRIVATE"
+                                  ? "Private"
+                                  : "Personal";
+                            const capLabel =
+                              mb.status === "PAUSED"
+                                ? "Paused"
+                                : rem === 0
+                                  ? "Daily cap reached"
+                                  : `${rem} left today`;
+                            return (
+                              <option
+                                key={mb.id}
+                                value={mb.id}
+                                disabled={disabled}
+                              >
+                                {mb.displayName} &lt;{mb.email}&gt; · {tag} ·{" "}
+                                {capLabel}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+                      {resolvedReplyMailbox ? (
+                        <span
+                          className={`mini-tag tabular${resolvedReplyMailbox.sentToday >= resolvedReplyMailbox.dailySendCap ? " danger" : resolvedReplyMailbox.status === "PAUSED" ? " paused" : " ok"}`}
+                        >
+                          {resolvedReplyMailbox.sentToday}/
+                          {resolvedReplyMailbox.dailySendCap} today
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
+
                   <label htmlFor="inbox-reply-box" className="field-label">
                     <span>Reply directly in thread</span>
                   </label>
@@ -603,6 +1182,16 @@ export function InboxPage({
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                   />
+
+                  {includeSignature && resolvedReplyMailbox?.signatureText ? (
+                    <div
+                      className="sig-box"
+                      aria-label="Email signature preview"
+                    >
+                      {resolvedReplyMailbox.signatureText}
+                    </div>
+                  ) : null}
+
                   {replyError ? (
                     <div className="inline-alert" role="alert">
                       {replyError}
@@ -611,9 +1200,33 @@ export function InboxPage({
                   <div
                     style={{
                       display: "flex",
-                      justifyContent: "flex-end",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "12px",
                     }}
                   >
+                    {resolvedReplyMailbox?.signatureText ? (
+                      <label
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          fontSize: "12.5px",
+                          color: "var(--text-secondary)",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={includeSignature}
+                          onChange={(e) => setIncludeSignature(e.target.checked)}
+                        />
+                        <span>Append address signature</span>
+                      </label>
+                    ) : (
+                      <span />
+                    )}
                     <button
                       type="submit"
                       className="btn btn-accent"
@@ -628,6 +1241,37 @@ export function InboxPage({
           ) : null}
         </div>
       </div>
+
+      <ManageAddressesModal
+        open={manageOpen}
+        session={session}
+        members={members}
+        mailboxes={mailboxes}
+        domains={domains}
+        onClose={() => setManageOpen(false)}
+        onChanged={async () => {
+          await Promise.all([loadMailboxes(), loadThreads(selection, filter)]);
+        }}
+        onToast={onToast}
+      />
+
+      <ComposeEmailModal
+        open={composeOpen}
+        sendableMailboxes={sendableMailboxes}
+        defaultMailboxId={defaultSendableMailbox?.id ?? null}
+        onClose={() => setComposeOpen(false)}
+        onSent={async (newThread) => {
+          if (newThread.mailboxId) {
+            setSelection({ kind: "mailbox", mailboxId: newThread.mailboxId });
+          } else {
+            setSelection({ kind: "scope", scope: "all" });
+          }
+          setFilter("all");
+          setSelectedThreadId(newThread.id);
+          await loadMailboxes();
+        }}
+        onToast={onToast}
+      />
     </section>
   );
 }
