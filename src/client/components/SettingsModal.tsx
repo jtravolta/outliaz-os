@@ -25,37 +25,181 @@ export interface SettingsModalProps {
 
 type SettingsTab = "workspace" | "team" | "integrations";
 
-const CREDENTIAL_META: Array<{
+interface CredentialMeta {
   kind: CredentialKind;
+  provider: string;
   label: string;
   description: string;
   placeholder: string;
-}> = [
+  formatHint: string;
+  steps: string[];
+  dashboardUrl?: string;
+  dashboardLabel?: string;
+  endpointLabel?: string;
+  buildEndpoint?: (origin: string, workspaceId: string) => string;
+  eventChips?: string[];
+  note?: string;
+  canGenerate?: boolean;
+}
+
+const CREDENTIAL_META: CredentialMeta[] = [
   {
     kind: "RESEND_API_KEY",
+    provider: "Resend",
     label: "Email API key",
-    description: "Used to deliver outreach and inbox replies from your verified domain.",
+    description:
+      "Delivers outreach, inbox replies, and team sign-in links from your verified domain.",
     placeholder: "re_...",
+    formatHint: "Starts with re_",
+    steps: [
+      "Open Resend → API Keys and click Create API Key.",
+      "Choose Full access (required to read inbound reply bodies) or Sending access scoped to your verified domain.",
+      "Copy the generated re_... key and paste it below.",
+    ],
+    dashboardUrl: "https://resend.com/api-keys",
+    dashboardLabel: "Open Resend API Keys",
+    note: "Required for live email sending and login-form magic links.",
   },
   {
     kind: "RESEND_WEBHOOK_SECRET",
+    provider: "Resend",
     label: "Webhook signing secret",
-    description: "Verifies inbound replies, open tracking, and bounce notices.",
+    description:
+      "Verifies inbound replies, open & click tracking, and bounce or complaint notices.",
     placeholder: "whsec_...",
+    formatHint: "Starts with whsec_",
+    steps: [
+      "Open Resend → Webhooks and click Add Webhook.",
+      "Paste your workspace webhook URL below and subscribe to the email events shown.",
+      "Copy the Signing Secret (whsec_...) from the webhook details page and save it here.",
+    ],
+    dashboardUrl: "https://resend.com/webhooks",
+    dashboardLabel: "Open Resend Webhooks",
+    endpointLabel: "Workspace webhook URL",
+    buildEndpoint: (origin, workspaceId) =>
+      `${origin}/webhooks/resend/${workspaceId}`,
+    eventChips: [
+      "email.sent",
+      "email.delivered",
+      "email.opened",
+      "email.clicked",
+      "email.bounced",
+      "email.complained",
+      "email.received",
+    ],
   },
   {
     kind: "APIFY_TOKEN",
+    provider: "Apify",
     label: "Scraper token",
-    description: "Authorizes on-demand imports from your connected scraper datasets.",
+    description:
+      "Authorizes on-demand lead imports from your connected Apify actor runs and datasets.",
     placeholder: "apify_api_...",
+    formatHint: "Starts with apify_api_",
+    steps: [
+      "Open Apify Console → Settings → Integrations.",
+      "Copy your Personal API token (apify_api_...) or create a scoped token.",
+      "Paste it below to trigger dataset syncs from the Sourcing tab.",
+    ],
+    dashboardUrl: "https://console.apify.com/settings/integrations",
+    dashboardLabel: "Open Apify Integrations",
+    note: "Optional — only needed if you import leads directly from Apify.",
   },
   {
     kind: "WEBHOOK_INGEST_SECRET",
+    provider: "Custom webhook",
     label: "Lead ingest secret",
-    description: "Signs incoming lead payloads pushed to your workspace ingest URL.",
-    placeholder: "Enter shared signing secret",
+    description:
+      "Authenticates JSON lead payloads pushed from n8n, Zapier, Make, or custom scripts.",
+    placeholder: "Enter or generate a shared secret",
+    formatHint: "32+ char shared secret",
+    steps: [
+      "Generate a strong shared secret below (or paste your own) and click Save.",
+      "Configure your automation tool to POST JSON leads to your workspace ingest URL.",
+      "Sign the raw JSON body with HMAC-SHA256 using this secret and send it in the x-outliaz-signature header (sha256=<hex>).",
+    ],
+    endpointLabel: "Workspace lead ingest URL",
+    buildEndpoint: (origin, workspaceId) =>
+      `${origin}/api/ingest/leads/${workspaceId}`,
+    canGenerate: true,
+    note: "Optional — only needed for automated external lead pushes.",
   },
 ];
+
+function renderCredentialIcon(kind: CredentialKind) {
+  switch (kind) {
+    case "RESEND_API_KEY":
+      return (
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M22 2 11 13" />
+          <path d="M22 2 15 22l-4-9-9-4 20-7Z" />
+        </svg>
+      );
+    case "RESEND_WEBHOOK_SECRET":
+      return (
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+      );
+    case "APIFY_TOKEN":
+      return (
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m12 2 10 5-10 5L2 7l10-5Z" />
+          <path d="m2 17 10 5 10-5" />
+          <path d="m2 12 10 5 10-5" />
+        </svg>
+      );
+    case "WEBHOOK_INGEST_SECRET":
+      return (
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 3v12" />
+          <path d="m8 11 4 4 4-4" />
+          <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+        </svg>
+      );
+  }
+}
 
 interface MemberDraft {
   senderName: string;
@@ -117,6 +261,8 @@ export function SettingsModal({
     Partial<Record<CredentialKind, string>>
   >({});
   const [credBusy, setCredBusy] = useState<CredentialKind | null>(null);
+  const [openHelp, setOpenHelp] = useState<CredentialKind | null>(null);
+  const [copiedKind, setCopiedKind] = useState<CredentialKind | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -160,6 +306,8 @@ export function SettingsModal({
     }
     setMemberDrafts(drafts);
     setCredInputs({});
+    setOpenHelp(null);
+    setCopiedKind(null);
     void loadCredentials();
   }, [open, workspace, members, loadCredentials]);
 
@@ -168,12 +316,16 @@ export function SettingsModal({
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        if (openHelp) {
+          setOpenHelp(null);
+        } else {
+          onClose();
+        }
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, openHelp, onClose]);
 
   if (!open) return null;
 
@@ -837,13 +989,61 @@ export function SettingsModal({
                 }}
               >
                 Secrets are encrypted before storage and never shown in
-                plaintext again. Save a new value at any time to rotate a key.
+                plaintext again. Click{" "}
+                <span className="mono" style={{ color: "var(--text-primary)" }}>
+                  ?
+                </span>{" "}
+                on any provider for where to get the key and your workspace
+                webhook URL.
               </p>
 
               {CREDENTIAL_META.map((item) => {
                 const stored = credentials[item.kind];
                 const inputVal = credInputs[item.kind] ?? "";
                 const busy = credBusy === item.kind;
+                const helpOpen = openHelp === item.kind;
+                const origin =
+                  typeof window !== "undefined" ? window.location.origin : "";
+                const endpointUrl = item.buildEndpoint
+                  ? item.buildEndpoint(origin, workspace.id)
+                  : null;
+
+                async function handleCopyEndpoint() {
+                  if (!endpointUrl) return;
+                  try {
+                    await navigator.clipboard.writeText(endpointUrl);
+                    setCopiedKind(item.kind);
+                    onToast("Endpoint URL copied");
+                    window.setTimeout(() => {
+                      setCopiedKind((cur) =>
+                        cur === item.kind ? null : cur,
+                      );
+                    }, 1800);
+                  } catch {
+                    onToast("Copy the URL manually from the box");
+                  }
+                }
+
+                async function handleGenerateIngestSecret() {
+                  const bytes = new Uint8Array(24);
+                  crypto.getRandomValues(bytes);
+                  const hex = Array.from(bytes, (b) =>
+                    b.toString(16).padStart(2, "0"),
+                  ).join("");
+                  const generated = `outliaz_wh_${hex}`;
+                  setCredInputs((prev) => ({
+                    ...prev,
+                    [item.kind]: generated,
+                  }));
+                  try {
+                    await navigator.clipboard.writeText(generated);
+                    onToast(
+                      "Generated secret & copied to clipboard — click Save",
+                    );
+                  } catch {
+                    onToast("Generated secret filled — click Save to store it");
+                  }
+                }
 
                 return (
                   <div
@@ -855,27 +1055,54 @@ export function SettingsModal({
                       gap: "12px",
                     }}
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: "10px",
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontSize: "14.5px", fontWeight: 600 }}>
-                          {item.label}
-                        </div>
+                    <div className="cred-card-head">
+                      <div className="cred-card-identity">
                         <div
-                          style={{
-                            fontSize: "12.5px",
-                            color: "var(--text-muted)",
-                            marginTop: "2px",
-                          }}
+                          className={`cred-icon-tile${stored ? " is-configured" : ""}`}
+                          aria-hidden="true"
                         >
-                          {item.description}
+                          {renderCredentialIcon(item.kind)}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="cred-title-row">
+                            <span className="cred-title">{item.label}</span>
+                            <span className="cred-provider-pill">
+                              {item.provider}
+                            </span>
+                            <span className="cred-help-wrap">
+                              <button
+                                type="button"
+                                className="cred-help-btn"
+                                aria-label={`Setup guide for ${item.label} (${item.provider})`}
+                                aria-expanded={helpOpen}
+                                aria-controls={`cred-help-${item.kind}`}
+                                onClick={() =>
+                                  setOpenHelp((cur) =>
+                                    cur === item.kind ? null : item.kind,
+                                  )
+                                }
+                              >
+                                <svg
+                                  width="12"
+                                  height="12"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2.1"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                                  <path d="M12 17h.01" />
+                                </svg>
+                              </button>
+                              <span className="cred-help-tip" role="tooltip">
+                                Where to find this {item.provider} key
+                              </span>
+                            </span>
+                          </div>
+                          <div className="cred-desc">{item.description}</div>
                         </div>
                       </div>
                       {stored ? (
@@ -894,6 +1121,122 @@ export function SettingsModal({
                         <span className="stage-badge">Not configured</span>
                       )}
                     </div>
+
+                    {helpOpen ? (
+                      <div
+                        id={`cred-help-${item.kind}`}
+                        className="cred-help-panel"
+                        role="region"
+                        aria-label={`${item.provider} ${item.label} setup guide`}
+                      >
+                        <div className="cred-help-header">
+                          <span className="cred-help-kicker">
+                            {item.provider} setup
+                          </span>
+                          <span className="cred-help-format">
+                            {item.formatHint}
+                          </span>
+                        </div>
+
+                        <ol className="cred-help-steps">
+                          {item.steps.map((step, idx) => (
+                            <li key={idx}>{step}</li>
+                          ))}
+                        </ol>
+
+                        {endpointUrl ? (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "6px",
+                            }}
+                          >
+                            <span className="field-sublabel" style={{ margin: 0 }}>
+                              {item.endpointLabel}
+                            </span>
+                            <div className="cred-endpoint-box">
+                              <span
+                                className="cred-endpoint-url"
+                                title={endpointUrl}
+                              >
+                                {endpointUrl}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ padding: "4px 10px", fontSize: "12px" }}
+                                onClick={() => void handleCopyEndpoint()}
+                              >
+                                {copiedKind === item.kind ? "Copied" : "Copy"}
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {item.eventChips && item.eventChips.length > 0 ? (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "6px",
+                            }}
+                          >
+                            <span className="field-sublabel" style={{ margin: 0 }}>
+                              Events to enable
+                            </span>
+                            <div className="cred-chip-row">
+                              {item.eventChips.map((evt) => (
+                                <span key={evt} className="cred-event-chip">
+                                  {evt}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+
+                        <div className="cred-help-actions">
+                          {item.dashboardUrl ? (
+                            <a
+                              href={item.dashboardUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="cred-external-link"
+                            >
+                              <span>{item.dashboardLabel}</span>
+                              <svg
+                                width="12"
+                                height="12"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="M7 17 17 7" />
+                                <path d="M7 7h10v10" />
+                              </svg>
+                            </a>
+                          ) : item.canGenerate ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ padding: "5px 11px", fontSize: "12px" }}
+                              onClick={() => void handleGenerateIngestSecret()}
+                            >
+                              Generate secret
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                          {item.note ? (
+                            <span className="cred-hint-note">{item.note}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
 
                     <div
                       style={{

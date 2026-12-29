@@ -18,6 +18,7 @@ import {
   sha256Hex,
 } from "../crypto/vault";
 import { type Env, log } from "../env";
+import { renderMagicLinkEmail } from "../email/templates";
 import {
   createSessionForUser,
   resolveSessionFromToken,
@@ -213,7 +214,37 @@ export async function requestMagicLink(
     };
   }
 
-  const verifyUrl = `${origin.replace(/\/$/, "")}/auth/verify?token=${encodeURIComponent(rawToken)}`;
+  const candidateWorkspaceId =
+    gate.mode === "EXISTING_USER"
+      ? gate.activeWorkspaceIds[0] ?? gate.pendingInvites[0]?.workspaceId
+      : gate.mode === "INVITED"
+        ? gate.pendingInvites[0]?.workspaceId
+        : undefined;
+
+  let workspaceName = "Outliaz OS";
+  if (candidateWorkspaceId) {
+    const [ws] = await db
+      .select({ name: workspaces.name })
+      .from(workspaces)
+      .where(eq(workspaces.id, candidateWorkspaceId));
+    if (ws?.name) {
+      workspaceName = ws.name;
+    }
+  }
+
+  const appUrl = origin.replace(/\/$/, "");
+  const verifyUrl = `${appUrl}/auth/verify?token=${encodeURIComponent(rawToken)}`;
+  const emailContent = renderMagicLinkEmail({
+    verifyUrl,
+    recipientEmail: gate.email,
+    workspaceName,
+    expiresIn: "15 minutes",
+    appUrl,
+  });
+
+  const fromAddress =
+    env.SYSTEM_FROM_EMAIL?.trim() || "Outliaz OS <auth@outliaz.space>";
+
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
@@ -221,10 +252,11 @@ export async function requestMagicLink(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      from: "Outliaz OS <auth@outliaz.com>",
+      from: fromAddress,
       to: [gate.email],
-      subject: "Sign in to Outliaz OS",
-      text: `Use this link to sign in to Outliaz OS (expires in 15 minutes):\n\n${verifyUrl}`,
+      subject: emailContent.subject,
+      html: emailContent.html,
+      text: emailContent.text,
     }),
   });
 

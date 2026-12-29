@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDb } from "../../src/db/client";
 import { applyMigrations } from "../../src/db/migrate-helper";
 import {
@@ -578,4 +578,74 @@ describe("Multi-workspace auth, RBAC, and encrypted credential vault", () => {
     );
     expect(meAfterLogout.status).toBe(401);
   });
+
+  it("sends custom pure-dark HTML and plain-text magic-link email via Resend with configurable sender", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ id: "em_123" }), { status: 200 }));
+
+    try {
+      const testEnv = makeTestEnv({
+        MOCK_PROVIDERS: "false",
+        SYSTEM_RESEND_API_KEY: "re_test_key_123",
+        SYSTEM_FROM_EMAIL: "Outliaz OS <onboarding@resend.dev>",
+      });
+
+      const res = await app.fetch(
+        new Request("https://outliaz-os.oshomapraiz.workers.dev/api/auth/magic-link", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: BOOTSTRAP_EMAIL }),
+        }),
+        testEnv,
+      );
+
+      expect(res.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      const [url, init] = fetchSpy.mock.calls[0];
+      expect(url).toBe("https://api.resend.com/emails");
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBe("Bearer re_test_key_123");
+
+      const payload = JSON.parse(String(init?.body)) as {
+        from: string;
+        to: string[];
+        subject: string;
+        html: string;
+        text: string;
+      };
+      expect(payload.from).toBe("Outliaz OS <onboarding@resend.dev>");
+      expect(payload.to).toEqual([BOOTSTRAP_EMAIL]);
+      expect(payload.subject).toBe("Sign in to Outliaz OS");
+      expect(payload.html).toContain("#08080a");
+      expect(payload.html).toContain("#111115");
+      expect(payload.html).toContain("#ff5028");
+      expect(payload.html).toContain(BOOTSTRAP_EMAIL);
+      expect(payload.html).toContain("/auth/verify?token=");
+      expect(payload.html).not.toContain("{{VERIFY_URL}}");
+      expect(payload.text).toContain("/auth/verify?token=");
+      expect(payload.text).toContain(BOOTSTRAP_EMAIL);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("escapes HTML special characters in renderMagicLinkEmail", async () => {
+    const { renderMagicLinkEmail } = await import("../../src/server/email/templates");
+    const rendered = renderMagicLinkEmail({
+      verifyUrl: "https://outliaz-os.test/auth/verify?token=abc&foo=bar",
+      recipientEmail: "user@example.com",
+      workspaceName: "<script>alert('xss')</script> & Co",
+      expiresIn: "15 minutes",
+      requestedAt: "Dec 29, 2026 · 12:00 UTC",
+      appUrl: "https://outliaz-os.test",
+    });
+
+    expect(rendered.html).not.toContain("<script>");
+    expect(rendered.html).toContain("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt; &amp; Co");
+    expect(rendered.html).toContain("token=abc&amp;foo=bar");
+    expect(rendered.text).toContain("token=abc&foo=bar");
+  });
 });
+

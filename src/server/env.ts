@@ -11,6 +11,7 @@ export interface Env {
   TRACKING_SECRET?: string;
   BOOTSTRAP_OWNER_EMAIL?: string;
   SYSTEM_RESEND_API_KEY?: string;
+  SYSTEM_FROM_EMAIL?: string;
   MOCK_PROVIDERS?: string;
 }
 
