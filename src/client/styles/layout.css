@@ -1439,6 +1439,58 @@ tbody tr:hover .row-arrow {
 }
 
 /* Multi-Mailbox Team Inbox */
+.topnav-inner-wide {
+  max-width: 1440px;
+  padding: 0 28px;
+}
+
+.canvas-wide {
+  max-width: 1440px;
+  padding: 28px 28px 56px;
+  gap: 22px;
+}
+
+#view-inbox .page-head {
+  gap: 16px;
+}
+
+#view-inbox .page-head h1 {
+  font-size: 26px;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+#view-inbox .page-head p {
+  margin-top: 6px;
+  font-size: 14px;
+  max-width: none;
+}
+
+#view-inbox .actions {
+  gap: 10px;
+}
+
+#view-inbox .actions .btn {
+  height: 38px;
+  padding: 0 15px;
+  font-size: 13.5px;
+}
+
+#view-inbox .actions .inbox-refresh-btn {
+  width: 38px;
+  padding: 0;
+  color: var(--text-secondary);
+}
+
+#view-inbox .actions .inbox-refresh-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+#view-inbox .surface-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-lg);
+}
+
 .inbox-mobile-mailbox-bar {
   display: none;
   align-items: center;
@@ -1453,11 +1505,16 @@ tbody tr:hover .row-arrow {
   align-items: start;
 }
 
+.mailbox-rail-wrap {
+  position: sticky;
+  top: 84px;
+}
+
 .mailbox-rail {
   padding: 14px 12px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .rail-section {
@@ -1503,6 +1560,23 @@ tbody tr:hover .row-arrow {
   background: rgba(255, 255, 255, 0.055);
   border-color: var(--border-default);
   color: var(--text-primary);
+}
+
+.rail-empty-btn {
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-default);
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.rail-empty-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 .rail-row {
@@ -1656,7 +1730,7 @@ tbody tr:hover .row-arrow {
 }
 
 .thread-pane-head {
-  padding: 14px 18px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--border-hairline);
   display: flex;
   flex-direction: column;
@@ -1679,6 +1753,28 @@ tbody tr:hover .row-arrow {
   white-space: nowrap;
 }
 
+#inboxList .stage-strip {
+  gap: 6px;
+  padding-bottom: 0;
+}
+
+#inboxList .stage-pill {
+  height: 29px;
+  padding: 0 11px;
+  font-size: 12px;
+  background: var(--bg-well);
+}
+
+#inboxList .stage-pill.active {
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
+  color: var(--primary-fg);
+}
+
+#inboxList .thread-item {
+  padding: 16px 18px;
+}
+
 .thread-mailbox-chip {
   display: inline-flex;
   align-items: center;
@@ -1694,6 +1790,36 @@ tbody tr:hover .row-arrow {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.detail-pane {
+  padding: 24px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+
+.detail-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+#inboxDetail .stage-badge {
+  gap: 6px;
+  padding: 3px 10px;
+  background: var(--bg-well);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+#inboxDetail .msg-bubble {
+  padding: 17px 20px;
 }
 
 .from-bar {
@@ -1712,7 +1838,7 @@ tbody tr:hover .row-arrow {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: 1 1 240px;
+  flex: 1 1 260px;
   min-width: 0;
 }
 
@@ -1723,6 +1849,37 @@ tbody tr:hover .row-arrow {
   letter-spacing: 0.04em;
   color: var(--text-muted);
   flex-shrink: 0;
+}
+
+.from-select {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  padding: 0 10px;
+}
+
+.from-select:hover {
+  border-color: var(--border-strong);
+}
+
+.checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
 }
 
 .sig-box {
@@ -1844,6 +2001,11 @@ tbody tr:hover .row-arrow {
   .canvas {
     padding: 32px 20px 64px;
     gap: 28px;
+  }
+
+  .canvas-wide {
+    padding: 24px 18px 56px;
+    gap: 20px;
   }
 
   .metrics-grid {

@@ -13,6 +13,7 @@ import {
 
 export interface ManageAddressesModalProps {
   open: boolean;
+  initialTab?: "mine" | "team";
   session: SessionContext;
   members: WorkspaceMember[];
   mailboxes: MailboxRecord[];
@@ -26,6 +27,7 @@ type ModalTab = "mine" | "team";
 
 export function ManageAddressesModal({
   open,
+  initialTab = "mine",
   session,
   members,
   mailboxes,
@@ -34,7 +36,7 @@ export function ManageAddressesModal({
   onChanged,
   onToast,
 }: ManageAddressesModalProps) {
-  const [tab, setTab] = useState<ModalTab>("mine");
+  const [tab, setTab] = useState<ModalTab>(initialTab);
   const [editingId, setEditingId] = useState<string | "NEW" | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [syncingDomains, setSyncingDomains] = useState(false);
@@ -62,9 +64,10 @@ export function ManageAddressesModal({
 
   useEffect(() => {
     if (!open) return;
+    setTab(initialTab);
     setEditingId(null);
     setErrorMsg(null);
-  }, [open]);
+  }, [open, initialTab]);
 
   useEffect(() => {
     if (!open) return;

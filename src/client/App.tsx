@@ -204,6 +204,7 @@ export function App() {
     <>
       <TopNav
         activeTab={activeTab}
+        wide={activeTab === "inbox"}
         onSelectTab={setActiveTab}
         session={session}
         workspace={workspace}
@@ -216,7 +217,7 @@ export function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <main className="canvas">
+      <main className={activeTab === "inbox" ? "canvas canvas-wide" : "canvas"}>
         {activeTab === "prospects" ? (
           <ProspectsPage
             session={session}

@@ -30,7 +30,7 @@ export interface InboxPageProps {
 const FILTER_OPTIONS: Array<{ id: InboxFilter; label: string }> = [
   { id: "all", label: "All" },
   { id: "unread", label: "Unread" },
-  { id: "mine", label: "Mine" },
+  { id: "mine", label: "Assigned to me" },
   { id: "bounces", label: "Bounces" },
 ];
 
@@ -96,6 +96,124 @@ function LockIcon() {
   );
 }
 
+function InboxIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+    </svg>
+  );
+}
+
+function UserIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
+    </svg>
+  );
+}
+
+function UsersIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  );
+}
+
+function MailIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+    </svg>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+function RefreshIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+      <path d="M21 3v5h-5" />
+      <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+      <path d="M8 16H3v5" />
+    </svg>
+  );
+}
+
 export function InboxPage({
   session,
   members,
@@ -114,7 +232,16 @@ export function InboxPage({
   const [domains, setDomains] = useState<WorkspaceDomainRecord[]>([]);
   const [teamRailExpanded, setTeamRailExpanded] = useState(true);
   const [manageOpen, setManageOpen] = useState(false);
+  const [manageInitialTab, setManageInitialTab] = useState<"mine" | "team">(
+    "mine",
+  );
   const [composeOpen, setComposeOpen] = useState(false);
+
+  const isAdmin = session.role === "OWNER" || session.role === "ADMIN";
+  const openManage = (tab: "mine" | "team" = "mine") => {
+    setManageInitialTab(tab);
+    setManageOpen(true);
+  };
 
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [detailThread, setDetailThread] = useState<InboxThread | null>(null);
@@ -460,22 +587,35 @@ export function InboxPage({
   return (
     <section
       id="view-inbox"
-      style={{ display: "flex", flexDirection: "column", gap: "24px" }}
+      style={{ display: "flex", flexDirection: "column", gap: "22px" }}
     >
       <div className="page-head">
         <div>
           <h1>Reply Inbox</h1>
           <p>
-            Manage multiple verified sending addresses per team member alongside
+            Manage multiple verified Resend addresses per team member alongside
             shared agency inboxes.
           </p>
         </div>
         <div className="actions">
           <button
             type="button"
-            className="btn btn-secondary"
-            onClick={() => setManageOpen(true)}
+            className="btn btn-secondary inbox-refresh-btn"
+            aria-label="Refresh inbox"
+            title="Refresh inbox"
+            onClick={() => {
+              void loadThreads(selection, filter);
+              void loadMailboxes();
+            }}
           >
+            <RefreshIcon />
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => openManage("mine")}
+          >
+            <MailIcon />
             Manage addresses
           </button>
           <button
@@ -484,17 +624,8 @@ export function InboxPage({
             disabled={sendableMailboxes.length === 0}
             onClick={() => setComposeOpen(true)}
           >
+            <PlusIcon />
             Compose
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              void loadThreads(selection, filter);
-              void loadMailboxes();
-            }}
-          >
-            Refresh
           </button>
         </div>
       </div>
@@ -515,9 +646,11 @@ export function InboxPage({
           value={serializeSelection(selection)}
           onChange={(e) => setSelection(parseSelection(e.target.value))}
         >
-          <option value="scope:all">All Inboxes</option>
-          <option value="scope:mine">My Addresses</option>
-          <option value="scope:shared">Shared Mailboxes</option>
+          <option value="scope:all">All Inboxes ({allUnread} unread)</option>
+          <option value="scope:mine">My Addresses ({mineUnread} unread)</option>
+          <option value="scope:shared">
+            Shared Mailboxes ({sharedUnread} unread)
+          </option>
           {myAddresses.length > 0 ? (
             <optgroup label="My Addresses">
               {myAddresses.map((m) => (
@@ -563,7 +696,10 @@ export function InboxPage({
                 onClick={() => setSelection({ kind: "scope", scope: "all" })}
               >
                 <div className="rail-row">
-                  <span className="rail-name">All Inboxes</span>
+                  <div className="rail-row-left">
+                    <InboxIcon />
+                    <span className="rail-name">All Inboxes</span>
+                  </div>
                   {allUnread > 0 ? (
                     <span className="rail-count accent tabular">
                       {allUnread}
@@ -577,7 +713,10 @@ export function InboxPage({
                 onClick={() => setSelection({ kind: "scope", scope: "mine" })}
               >
                 <div className="rail-row">
-                  <span className="rail-name">My Addresses</span>
+                  <div className="rail-row-left">
+                    <UserIcon />
+                    <span className="rail-name">My Addresses</span>
+                  </div>
                   {mineUnread > 0 ? (
                     <span className="rail-count tabular">{mineUnread}</span>
                   ) : null}
@@ -589,7 +728,10 @@ export function InboxPage({
                 onClick={() => setSelection({ kind: "scope", scope: "shared" })}
               >
                 <div className="rail-row">
-                  <span className="rail-name">Shared Mailboxes</span>
+                  <div className="rail-row-left">
+                    <UsersIcon />
+                    <span className="rail-name">Shared Mailboxes</span>
+                  </div>
                   {sharedUnread > 0 ? (
                     <span className="rail-count tabular">{sharedUnread}</span>
                   ) : null}
@@ -618,17 +760,33 @@ export function InboxPage({
               )}
             </div>
 
-            {sharedAddresses.length > 0 ? (
-              <>
-                <div className="rail-divider" />
-                <div className="rail-section">
-                  <div className="rail-label">
-                    <span>Shared ({sharedAddresses.length})</span>
-                  </div>
-                  {sharedAddresses.map(renderMailboxRailButton)}
+            <div className="rail-divider" />
+            <div className="rail-section">
+              <div className="rail-label">
+                <span>Shared ({sharedAddresses.length})</span>
+              </div>
+              {sharedAddresses.length > 0 ? (
+                sharedAddresses.map(renderMailboxRailButton)
+              ) : isAdmin ? (
+                <button
+                  type="button"
+                  className="rail-empty-btn"
+                  onClick={() => openManage("team")}
+                >
+                  + Add shared mailbox
+                </button>
+              ) : (
+                <div
+                  style={{
+                    padding: "6px 10px",
+                    fontSize: "12px",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  No shared mailboxes yet
                 </div>
-              </>
-            ) : null}
+              )}
+            </div>
 
             {teamAddresses.length > 0 ? (
               <>
@@ -656,7 +814,7 @@ export function InboxPage({
               type="button"
               className="btn btn-secondary btn-sm"
               style={{ width: "100%" }}
-              onClick={() => setManageOpen(true)}
+              onClick={() => openManage("mine")}
             >
               + Manage addresses
             </button>
@@ -843,11 +1001,7 @@ export function InboxPage({
         </div>
 
         {/* Column 3: Conversation Detail */}
-        <div
-          className="surface-card panel-pad"
-          id="inboxDetail"
-          style={{ display: "flex", flexDirection: "column", gap: "24px" }}
-        >
+        <div className="surface-card detail-pane" id="inboxDetail">
           {!selectedThreadId ? (
             <div className="empty-state">
               <h2>Select a conversation</h2>
@@ -863,23 +1017,13 @@ export function InboxPage({
           ) : detailThread ? (
             <>
               {/* Thread Header */}
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "flex-start",
-                  justifyContent: "space-between",
-                  gap: "16px",
-                  paddingBottom: "20px",
-                  borderBottom: "1px solid var(--border-hairline)",
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
+              <div className="detail-header">
+                <div style={{ minWidth: 0, flex: "1 1 260px" }}>
                   <div
                     style={{
                       display: "flex",
                       alignItems: "center",
-                      gap: "10px",
+                      gap: "8px",
                       flexWrap: "wrap",
                     }}
                   >
@@ -903,7 +1047,7 @@ export function InboxPage({
                     <span
                       className="stage-badge"
                       style={{
-                        borderColor: "rgba(52, 211, 153, 0.35)",
+                        borderColor: "rgba(52, 211, 153, 0.32)",
                         color: "var(--ok)",
                       }}
                     >
@@ -930,19 +1074,22 @@ export function InboxPage({
                       alignItems: "center",
                       gap: "8px",
                       flexWrap: "wrap",
-                      fontSize: "12.5px",
+                      fontSize: "12px",
                       color: "var(--text-muted)",
-                      marginTop: "6px",
+                      marginTop: "8px",
                     }}
                   >
                     <span>
-                      {[
-                        detailProspect?.contactName,
-                        detailProspect?.contactEmail ||
-                          detailThread.contactEmail,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                      {detailProspect?.contactName ? (
+                        <>
+                          {detailProspect.contactName}
+                          {" · "}
+                        </>
+                      ) : null}
+                      <span className="mono">
+                        {detailProspect?.contactEmail ||
+                          detailThread.contactEmail}
+                      </span>
                     </span>
                     {detailThread.mailbox ? (
                       <span
@@ -966,19 +1113,20 @@ export function InboxPage({
                   style={{
                     display: "flex",
                     alignItems: "center",
-                    gap: "10px",
+                    gap: "8px",
                     flexShrink: 0,
                   }}
                 >
                   <label
                     htmlFor="inbox-seat-select"
-                    style={{ fontSize: "12.5px", color: "var(--text-muted)" }}
+                    style={{ fontSize: "12px", color: "var(--text-muted)" }}
                   >
                     Assigned seat
                   </label>
                   <select
                     id="inbox-seat-select"
                     className="select select-sm"
+                    style={{ width: "auto" }}
                     value={detailThread.assignedUserId ?? ""}
                     disabled={assigning}
                     onChange={(e) => void handleAssignChange(e.target.value)}
@@ -1023,8 +1171,8 @@ export function InboxPage({
                             display: "flex",
                             justifyContent: "space-between",
                             alignItems: "center",
-                            gap: "12px",
-                            fontSize: "12.5px",
+                            gap: "8px",
+                            fontSize: "12px",
                             flexWrap: "wrap",
                           }}
                         >
@@ -1033,13 +1181,16 @@ export function InboxPage({
                               className="mono"
                               style={{
                                 color: "var(--text-primary)",
-                                fontSize: "12px",
+                                fontSize: "11.5px",
                               }}
                             >
                               {msg.fromEmail}
                             </strong>{" "}
-                            <span>→ </span>
-                            <span className="mono" style={{ fontSize: "12px" }}>
+                            <span style={{ color: "var(--text-muted)" }}>→ </span>
+                            <span
+                              className="mono"
+                              style={{ fontSize: "11.5px" }}
+                            >
                               {msg.toEmail}
                             </span>
                           </div>
@@ -1055,7 +1206,7 @@ export function InboxPage({
                         <div
                           style={{
                             whiteSpace: "pre-wrap",
-                            fontSize: "14px",
+                            fontSize: "13.5px",
                             lineHeight: 1.65,
                             color: "var(--text-primary)",
                           }}
@@ -1081,7 +1232,7 @@ export function InboxPage({
                     display: "flex",
                     flexDirection: "column",
                     gap: "12px",
-                    paddingTop: "16px",
+                    paddingTop: "18px",
                     borderTop: "1px solid var(--border-hairline)",
                   }}
                 >
@@ -1119,8 +1270,7 @@ export function InboxPage({
                         </label>
                         <select
                           id="inbox-from-select"
-                          className="select select-sm"
-                          style={{ flex: 1, minWidth: 0 }}
+                          className="from-select"
                           value={resolvedReplyMailbox?.id ?? ""}
                           onChange={(e) =>
                             setReplyFromByThread((prev) => ({
@@ -1171,14 +1321,14 @@ export function InboxPage({
                     </div>
                   ) : null}
 
-                  <label htmlFor="inbox-reply-box" className="field-label">
-                    <span>Reply directly in thread</span>
+                  <label htmlFor="inbox-reply-box" className="sr-only">
+                    Reply directly in thread
                   </label>
                   <textarea
                     id="inbox-reply-box"
                     rows={4}
                     className="textarea"
-                    placeholder="Write your reply to continue the conversation..."
+                    placeholder={`Write your reply to ${detailProspect?.contactName || detailProspect?.businessName || detailThread.contactEmail || "this contact"}...`}
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                   />
@@ -1207,16 +1357,7 @@ export function InboxPage({
                     }}
                   >
                     {resolvedReplyMailbox?.signatureText ? (
-                      <label
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "8px",
-                          fontSize: "12.5px",
-                          color: "var(--text-secondary)",
-                          cursor: "pointer",
-                        }}
-                      >
+                      <label className="checkbox-row">
                         <input
                           type="checkbox"
                           checked={includeSignature}
@@ -1244,6 +1385,7 @@ export function InboxPage({
 
       <ManageAddressesModal
         open={manageOpen}
+        initialTab={manageInitialTab}
         session={session}
         members={members}
         mailboxes={mailboxes}

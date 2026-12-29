@@ -13,6 +13,7 @@ export type PrimaryTab =
 
 export interface TopNavProps {
   activeTab: PrimaryTab;
+  wide?: boolean;
   onSelectTab: (tab: PrimaryTab) => void;
   session: SessionContext;
   workspace: WorkspaceSummary;
@@ -47,6 +48,7 @@ function getInitials(name: string, email: string): string {
 
 export function TopNav({
   activeTab,
+  wide = false,
   onSelectTab,
   session,
   workspace,
@@ -66,7 +68,7 @@ export function TopNav({
 
   return (
     <header className="topnav">
-      <div className="topnav-inner">
+      <div className={`topnav-inner${wide ? " topnav-inner-wide" : ""}`}>
         <div className="brand">
           <span className="wordmark">
             <span className="wordmark-dot" aria-hidden="true" />
