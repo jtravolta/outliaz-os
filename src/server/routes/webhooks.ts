@@ -223,10 +223,20 @@ function extractRecipientList(to: string | string[] | undefined): string[] {
   return [];
 }
 
+function stripPlusTag(email: string): string {
+  const atIdx = email.indexOf("@");
+  if (atIdx <= 0) return email;
+  const local = email.slice(0, atIdx);
+  const plusIdx = local.indexOf("+");
+  if (plusIdx <= 0) return email;
+  return `${local.slice(0, plusIdx)}${email.slice(atIdx)}`;
+}
+
 function extractThreadIdFromRecipients(recipients: string[]): string | null {
   for (const recipient of recipients) {
     const email = extractEmailAddress(recipient);
-    const match = email.match(/^replies\+([a-zA-Z0-9_-]+)@/i);
+    const match = email.match(/^[^+@]+\+(thr_[a-zA-Z0-9_-]+)@/i) ??
+      email.match(/^replies\+([a-zA-Z0-9_-]+)@/i);
     if (match?.[1]) {
       return match[1];
     }
@@ -420,7 +430,11 @@ async function handleEmailReceived(
       allRecipients
         .map((r) => extractEmailAddress(r))
         .filter((e): e is string => Boolean(e))
-        .map((e) => normalizeEmail(e)),
+        .flatMap((e) => {
+          const norm = normalizeEmail(e);
+          const stripped = stripPlusTag(norm);
+          return stripped !== norm ? [norm, stripped] : [norm];
+        }),
     ),
   );
 

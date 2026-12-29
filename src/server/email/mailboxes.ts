@@ -409,3 +409,97 @@ export async function syncMemberSeatFromDefaultMailbox(
       ),
     );
 }
+
+/**
+ * Validates a bare domain hostname (e.g. "outliaz.space" or "reply.outliaz.space").
+ * Rejects email addresses ("reply@outliaz.space"), URLs ("https://..."), or whitespace.
+ */
+export function isValidDomainHostname(raw: string | null | undefined): boolean {
+  const trimmed = raw?.trim().toLowerCase() ?? "";
+  if (!trimmed || trimmed.length > 253) return false;
+  if (trimmed.includes("@") || trimmed.includes("://") || /\s/.test(trimmed)) {
+    return false;
+  }
+  return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(trimmed);
+}
+
+/**
+ * Resolves the Reply-To header for outbound emails:
+ * 1. If a valid workspace inboundDomain hostname is explicitly configured (e.g. "reply.agency.com"),
+ *    use `replies+<threadId>@<inboundDomain>`.
+ * 2. Else if the sender mailbox's domain has Resend Receiving enabled in workspace_domains,
+ *    use `fromEmail` directly (clean human Reply-To, zero extra subdomain MX required).
+ * 3. Else fall back to `replies+<threadId>@reply.<workspace.domain>` (legacy behavior),
+ *    or `fromEmail` if workspace.domain is absent.
+ * Never produces an invalid double-`@` address even if legacy DB data contains an email in inboundDomain.
+ */
+export function resolveReplyToAddress(params: {
+  fromEmail: string;
+  threadId: string;
+  mailboxDomainReceivingEnabled?: boolean;
+  workspaceDomain?: string | null;
+  workspaceInboundDomain?: string | null;
+}): string {
+  const {
+    fromEmail,
+    threadId,
+    mailboxDomainReceivingEnabled,
+    workspaceDomain,
+    workspaceInboundDomain,
+  } = params;
+
+  if (isValidDomainHostname(workspaceInboundDomain)) {
+    const cleanInbound = workspaceInboundDomain!.trim().toLowerCase();
+    return `replies+${threadId}@${cleanInbound}`;
+  }
+
+  if (mailboxDomainReceivingEnabled && fromEmail.includes("@")) {
+    return fromEmail.trim();
+  }
+
+  if (isValidDomainHostname(workspaceDomain)) {
+    return `replies+${threadId}@reply.${workspaceDomain!.trim().toLowerCase()}`;
+  }
+
+  return fromEmail.trim() || `replies+${threadId}@reply.outliaz.local`;
+}
+
+/**
+ * Resolves the effective domain verification timestamp for daily send ramp calculation:
+ * prefers workspaces.domain_verified_at, falling back to verified workspace_domains rows
+ * so syncing a verified domain from Resend immediately unlocks sending.
+ */
+export async function resolveEffectiveDomainVerifiedAt(
+  db: DrizzleD1,
+  workspaceId: string,
+  workspaceDomainVerifiedAt: string | null | undefined,
+  fromEmail?: string | null,
+): Promise<string | null> {
+  if (workspaceDomainVerifiedAt?.trim()) {
+    return workspaceDomainVerifiedAt.trim();
+  }
+
+  const domainRows = await db
+    .select({
+      domain: workspaceDomains.domain,
+      verifiedAt: workspaceDomains.verifiedAt,
+      sendingEnabled: workspaceDomains.sendingEnabled,
+    })
+    .from(workspaceDomains)
+    .where(eq(workspaceDomains.workspaceId, workspaceId));
+
+  const senderDomain = fromEmail ? extractEmailDomain(fromEmail) : "";
+  if (senderDomain) {
+    const exact = domainRows.find(
+      (d) =>
+        d.domain.trim().toLowerCase() === senderDomain &&
+        d.sendingEnabled &&
+        Boolean(d.verifiedAt),
+    );
+    if (exact?.verifiedAt) return exact.verifiedAt;
+  }
+
+  const anyVerified = domainRows.find((d) => d.sendingEnabled && d.verifiedAt);
+  return anyVerified?.verifiedAt ?? null;
+}
+

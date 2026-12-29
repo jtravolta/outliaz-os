@@ -16,6 +16,7 @@ import {
 import { sha256Hex } from "../../src/server/crypto/vault";
 import {
   clearMockSentEmails,
+  getMockSentEmails,
   registerMockReceivedEmail,
 } from "../../src/server/email/resend";
 import type { Env } from "../../src/server/env";
@@ -574,4 +575,167 @@ describe("Multi-Mailbox Team Inbox API, Permissions & Routing", () => {
     );
     expect(pausedReply.status).toBe(409);
   });
+
+  it("unlocks sending via domains/sync, rejects email in inboundDomain, uses clean root-domain Reply-To, auto-promotes default on delete, and strips +tag on inbound match", async () => {
+    const { db, cookies } = await seedTeamFixture();
+    const testEnv = makeTestEnv();
+
+    // Simulate freshly bootstrapped workspace: domainVerifiedAt = null, invalid legacy inboundDomain = "reply@outliaz.space"
+    await db
+      .update(workspaces)
+      .set({ domainVerifiedAt: null, inboundDomain: "reply@outliaz.space" })
+      .where(eq(workspaces.id, "ws_team"));
+    await db
+      .delete(workspaceDomains)
+      .where(eq(workspaceDomains.workspaceId, "ws_team"));
+
+    // PATCH /api/workspace rejects email address in inboundDomain -> 400
+    const badPatch = await app.fetch(
+      new Request("http://localhost/api/workspace", {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          cookie: cookies.usr_khalid,
+        },
+        body: JSON.stringify({ inboundDomain: "reply@outliaz.space" }),
+      }),
+      testEnv,
+    );
+    expect(badPatch.status).toBe(400);
+
+    // Sync from Resend populates workspace_domains AND workspaces.domain_verified_at
+    const syncRes = await app.fetch(
+      new Request("http://localhost/api/mailboxes/domains/sync", {
+        method: "POST",
+        headers: { cookie: cookies.usr_khalid },
+      }),
+      testEnv,
+    );
+    expect(syncRes.status).toBe(200);
+
+    const [wsAfterSync] = await db
+      .select({ domainVerifiedAt: workspaces.domainVerifiedAt })
+      .from(workspaces)
+      .where(eq(workspaces.id, "ws_team"));
+    expect(wsAfterSync.domainVerifiedAt).toBeTruthy();
+
+    // Create 2 personal addresses for Khalid
+    const mb1Res = await app.fetch(
+      new Request("http://localhost/api/mailboxes", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: cookies.usr_khalid,
+        },
+        body: JSON.stringify({
+          email: "first@outliaz.space",
+          displayName: "First",
+        }),
+      }),
+      testEnv,
+    );
+    const mb1 = ((await mb1Res.json()) as { mailbox: { id: string; isDefault: boolean } }).mailbox;
+    expect(mb1.isDefault).toBe(true);
+
+    const mb2Res = await app.fetch(
+      new Request("http://localhost/api/mailboxes", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: cookies.usr_khalid,
+        },
+        body: JSON.stringify({
+          email: "judah@outliaz.space",
+          displayName: "Xensei",
+        }),
+      }),
+      testEnv,
+    );
+    const mb2 = ((await mb2Res.json()) as { mailbox: { id: string; isDefault: boolean } }).mailbox;
+    expect(mb2.isDefault).toBe(false);
+
+    // Delete default mailbox (mb1) -> mb2 auto-promotes to default
+    const delRes = await app.fetch(
+      new Request(`http://localhost/api/mailboxes/${mb1.id}`, {
+        method: "DELETE",
+        headers: { cookie: cookies.usr_khalid },
+      }),
+      testEnv,
+    );
+    expect(delRes.status).toBe(200);
+
+    const [mb2After] = await db
+      .select({ isDefault: mailboxes.isDefault })
+      .from(mailboxes)
+      .where(eq(mailboxes.id, mb2.id));
+    expect(mb2After.isDefault).toBe(true);
+
+    // Compose from judah@outliaz.space -> succeeds despite legacy invalid inboundDomain,
+    // and sets clean Reply-To = "judah@outliaz.space" (NO double-@!)
+    const composeRes = await app.fetch(
+      new Request("http://localhost/api/inbox/compose", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: cookies.usr_khalid,
+        },
+        body: JSON.stringify({
+          mailboxId: mb2.id,
+          toEmail: "lead@prospect.test",
+          subject: "Clean Reply-To check",
+          body: "Hello from judah@outliaz.space",
+        }),
+      }),
+      testEnv,
+    );
+    expect(composeRes.status).toBe(201);
+    const sent = getMockSentEmails();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].replyTo).toBe("judah@outliaz.space");
+
+    // Inbound email to plus-tagged address judah+tag123@outliaz.space still matches judah@outliaz.space mailbox
+    registerMockReceivedEmail("re_in_plus_tag", {
+      id: "re_in_plus_tag",
+      from: "New Lead <newlead@prospect.test>",
+      to: ["judah+campaign1@outliaz.space"],
+      subject: "Plus tag test",
+      text: "Reaching out via tagged address.",
+      html: null,
+      messageId: "<newlead-1@prospect.test>",
+      inReplyTo: null,
+      references: null,
+      receivedAt: new Date().toISOString(),
+    });
+
+    await processResendWebhookEvent(
+      testEnv,
+      db,
+      "ws_team",
+      "svix_plus_tag_1",
+      {
+        type: "email.received",
+        created_at: new Date().toISOString(),
+        data: {
+          email_id: "re_in_plus_tag",
+          from: "newlead@prospect.test",
+          to: ["judah+campaign1@outliaz.space"],
+          subject: "Plus tag test",
+        },
+      },
+    );
+
+    const [matchedThr] = await db
+      .select()
+      .from(threads)
+      .where(
+        and(
+          eq(threads.workspaceId, "ws_team"),
+          eq(threads.contactEmailNormalized, "newlead@prospect.test"),
+        ),
+      );
+    expect(matchedThr).toBeDefined();
+    expect(matchedThr.mailboxId).toBe(mb2.id);
+    expect(matchedThr.assignedUserId).toBe("usr_khalid");
+  });
 });
+

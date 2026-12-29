@@ -22,7 +22,10 @@ import {
   encryptSecret,
   randomHex,
 } from "../crypto/vault";
-import { syncDefaultMailboxFromMemberSeat } from "../email/mailboxes";
+import {
+  isValidDomainHostname,
+  syncDefaultMailboxFromMemberSeat,
+} from "../email/mailboxes";
 import {
   type AppEnv,
   requireRole,
@@ -31,9 +34,20 @@ import {
 
 const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
+const optionalDomainField = z
+  .string()
+  .trim()
+  .max(255)
+  .refine((val) => val === "" || isValidDomainHostname(val), {
+    message:
+      "Enter a domain name like outliaz.space (not an email address or URL).",
+  })
+  .optional()
+  .nullable();
+
 const workspacePatchSchema = workspaceSettingsUpdateSchema.extend({
-  domain: z.string().trim().max(255).optional().nullable(),
-  inboundDomain: z.string().trim().max(255).optional().nullable(),
+  domain: optionalDomainField,
+  inboundDomain: optionalDomainField,
   sendingEnabled: z.boolean().optional(),
   sendWindowStart: z
     .string()
@@ -140,9 +154,9 @@ workspaceRoutes.patch("/", requireRole("OWNER", "ADMIN"), async (c) => {
   };
 
   if (data.name !== undefined) updates.name = data.name;
-  if (data.domain !== undefined) updates.domain = data.domain;
-  else if (data.sendingDomain !== undefined) updates.domain = data.sendingDomain;
-  if (data.inboundDomain !== undefined) updates.inboundDomain = data.inboundDomain;
+  if (data.domain !== undefined) updates.domain = data.domain || null;
+  else if (data.sendingDomain !== undefined) updates.domain = data.sendingDomain || null;
+  if (data.inboundDomain !== undefined) updates.inboundDomain = data.inboundDomain || null;
   if (data.sendingEnabled !== undefined) updates.sendingEnabled = data.sendingEnabled;
   if (data.dailySendCap !== undefined) updates.dailySendCap = data.dailySendCap;
   if (data.hourlySendCap !== undefined) updates.hourlySendCap = data.hourlySendCap;

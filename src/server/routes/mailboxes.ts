@@ -234,8 +234,19 @@ mailboxRoutes.post("/domains/sync", requireRole("OWNER", "ADMIN"), async (c) => 
       );
     }
 
-    const body = (await res.json()) as { data?: ResendDomainApiItem[] };
+    const body = (await res.json()) as {
+      data?: Array<ResendDomainApiItem & { created_at?: string }>;
+    };
     const nowIso = new Date().toISOString();
+    const parseResendIso = (raw?: string): string => {
+      if (!raw) return nowIso;
+      const normalized = raw.includes("T") ? raw : raw.replace(" ", "T");
+      const withTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)
+        ? normalized
+        : `${normalized}Z`;
+      const ms = Date.parse(withTz);
+      return Number.isNaN(ms) ? nowIso : new Date(ms).toISOString();
+    };
     fetchedDomains = (body.data ?? [])
       .filter((d) => typeof d.name === "string" && d.name.trim().length > 0)
       .filter((d) => d.status === "verified")
@@ -244,7 +255,7 @@ mailboxRoutes.post("/domains/sync", requireRole("OWNER", "ADMIN"), async (c) => 
         domain: d.name!.trim().toLowerCase(),
         sendingEnabled: d.capabilities?.sending !== "disabled",
         receivingEnabled: d.capabilities?.receiving === "enabled",
-        verifiedAt: nowIso,
+        verifiedAt: parseResendIso(d.created_at),
       }));
   }
 
@@ -280,6 +291,28 @@ mailboxRoutes.post("/domains/sync", requireRole("OWNER", "ADMIN"), async (c) => 
         inboundSubdomain: null,
         verifiedAt: item.verifiedAt,
       });
+    }
+  }
+
+  // Ensure workspaces.domain_verified_at (and primary domain if unset) is populated
+  // so sending unlocks immediately once a verified Resend domain is synced.
+  const firstVerified = fetchedDomains.find(
+    (d) => d.sendingEnabled && d.verifiedAt,
+  );
+  if (firstVerified) {
+    const wsUpdates: Partial<typeof workspaces.$inferInsert> = {};
+    if (!workspace?.domain?.trim()) {
+      wsUpdates.domain = firstVerified.domain;
+    }
+    if (!workspace?.domainVerifiedAt) {
+      wsUpdates.domainVerifiedAt = firstVerified.verifiedAt;
+    }
+    if (Object.keys(wsUpdates).length > 0) {
+      wsUpdates.updatedAt = new Date().toISOString();
+      await db
+        .update(workspaces)
+        .set(wsUpdates)
+        .where(eq(workspaces.id, workspaceId));
     }
   }
 
@@ -732,6 +765,38 @@ mailboxRoutes.delete("/:mailboxId", async (c) => {
     .where(
       and(eq(mailboxes.id, mailboxId), eq(mailboxes.workspaceId, workspaceId)),
     );
+
+  if (
+    target.ownership === "PERSONAL" &&
+    target.isDefault &&
+    target.ownerUserId
+  ) {
+    const [replacement] = await db
+      .select()
+      .from(mailboxes)
+      .where(
+        and(
+          eq(mailboxes.workspaceId, workspaceId),
+          eq(mailboxes.ownership, "PERSONAL"),
+          eq(mailboxes.ownerUserId, target.ownerUserId),
+        ),
+      )
+      .orderBy(asc(mailboxes.createdAt));
+
+    if (replacement) {
+      await db
+        .update(mailboxes)
+        .set({ isDefault: true, updatedAt: new Date().toISOString() })
+        .where(eq(mailboxes.id, replacement.id));
+      await syncMemberSeatFromDefaultMailbox(
+        db,
+        workspaceId,
+        target.ownerUserId,
+        replacement.displayName,
+        replacement.email,
+      );
+    }
+  }
 
   return c.json({ ok: true, id: mailboxId }, 200);
 });

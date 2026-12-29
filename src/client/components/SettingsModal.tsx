@@ -598,17 +598,26 @@ export function SettingsModal({
                       htmlFor="ws-inbound-domain"
                       className="field-sublabel"
                     >
-                      Inbound reply domain
+                      Inbound reply domain (optional)
                     </label>
                     <input
                       id="ws-inbound-domain"
                       type="text"
                       className="input input-sm"
                       disabled={!canEditWorkspace}
-                      placeholder="reply.agency.com"
+                      placeholder="Leave blank if sending domain receives mail"
                       value={inboundDomain}
                       onChange={(e) => setInboundDomain(e.target.value)}
                     />
+                    <div
+                      style={{
+                        fontSize: "11.5px",
+                        color: "var(--text-muted)",
+                        marginTop: "5px",
+                      }}
+                    >
+                      Domain hostname only (e.g. <span className="mono">reply.agency.com</span>), not an email address. Leave blank when Resend Receiving is verified on your sending domain.
+                    </div>
                   </div>
                 </div>
               </div>

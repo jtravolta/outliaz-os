@@ -9,6 +9,7 @@ import {
   suppressions,
   threads,
   users,
+  workspaceDomains,
   workspaceMembers,
   workspaces,
 } from "../../db/schema";
@@ -18,10 +19,13 @@ import { randomHex } from "../crypto/vault";
 import {
   canSendFromMailbox,
   canViewMailbox,
+  extractEmailDomain,
   getMailboxSentCountToday,
   getStartOfLocalDayIso,
   loadWorkspaceMailboxContext,
   type MailboxRow,
+  resolveEffectiveDomainVerifiedAt,
+  resolveReplyToAddress,
   SENT_MAILBOX_STATUSES,
   toMailboxSummary,
 } from "../email/mailboxes";
@@ -328,9 +332,24 @@ inboxRoutes.post("/compose", async (c) => {
   const now = new Date();
   const nowIso = now.toISOString();
   const startOfDayIso = getStartOfLocalDayIso(now, workspace.timezone);
+  const effectiveVerifiedAt = await resolveEffectiveDomainVerifiedAt(
+    db,
+    workspaceId,
+    workspace.domainVerifiedAt,
+    senderMailbox.email,
+  );
+  if (!effectiveVerifiedAt) {
+    return c.json(
+      {
+        error:
+          "Sending domain is not verified yet. Open Manage addresses and click Sync from Resend.",
+      },
+      409,
+    );
+  }
   const effectiveDailyCap = computeWorkspaceDailySendCap(
     workspace.dailySendCap,
-    workspace.domainVerifiedAt,
+    effectiveVerifiedAt,
     now,
   );
 
@@ -379,12 +398,25 @@ inboxRoutes.post("/compose", async (c) => {
   }
 
   const threadId = `thr_${randomHex(12)}`;
-  const inboundDomain =
-    workspace.inboundDomain?.trim() ||
-    (workspace.domain?.trim()
-      ? `reply.${workspace.domain.trim().toLowerCase()}`
-      : "reply.outliaz.local");
-  const replyTo = `replies+${threadId}@${inboundDomain}`;
+  const senderDomain = extractEmailDomain(senderMailbox.email);
+  const [senderDomainRow] = senderDomain
+    ? await db
+        .select({ receivingEnabled: workspaceDomains.receivingEnabled })
+        .from(workspaceDomains)
+        .where(
+          and(
+            eq(workspaceDomains.workspaceId, workspaceId),
+            eq(workspaceDomains.domain, senderDomain),
+          ),
+        )
+    : [];
+  const replyTo = resolveReplyToAddress({
+    fromEmail: senderMailbox.email,
+    threadId,
+    mailboxDomainReceivingEnabled: Boolean(senderDomainRow?.receivingEnabled),
+    workspaceDomain: workspace.domain,
+    workspaceInboundDomain: workspace.inboundDomain,
+  });
 
   const bodyText = appendSignature(
     parsed.data.body,
@@ -726,9 +758,23 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
   // Enforce workspace daily ramp cap and hourly cap
   const now = new Date();
   const nowIso = now.toISOString();
+  const effectiveVerifiedAt = await resolveEffectiveDomainVerifiedAt(
+    db,
+    workspaceId,
+    workspace.domainVerifiedAt,
+  );
+  if (!effectiveVerifiedAt) {
+    return c.json(
+      {
+        error:
+          "Sending domain is not verified yet. Open Manage addresses and click Sync from Resend.",
+      },
+      409,
+    );
+  }
   const effectiveDailyCap = computeWorkspaceDailySendCap(
     workspace.dailySendCap,
-    workspace.domainVerifiedAt,
+    effectiveVerifiedAt,
     now,
   );
   const startOfDayIso = getStartOfLocalDayIso(now, workspace.timezone);
@@ -917,12 +963,25 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
   const references =
     messageIdChain.length > 0 ? messageIdChain.join(" ") : null;
 
-  const inboundDomain =
-    workspace.inboundDomain?.trim() ||
-    (workspace.domain?.trim()
-      ? `reply.${workspace.domain.trim().toLowerCase()}`
-      : "reply.outliaz.local");
-  const replyTo = `replies+${threadId}@${inboundDomain}`;
+  const senderDomain = extractEmailDomain(fromEmail);
+  const [senderDomainRow] = senderDomain
+    ? await db
+        .select({ receivingEnabled: workspaceDomains.receivingEnabled })
+        .from(workspaceDomains)
+        .where(
+          and(
+            eq(workspaceDomains.workspaceId, workspaceId),
+            eq(workspaceDomains.domain, senderDomain),
+          ),
+        )
+    : [];
+  const replyTo = resolveReplyToAddress({
+    fromEmail,
+    threadId,
+    mailboxDomainReceivingEnabled: Boolean(senderDomainRow?.receivingEnabled),
+    workspaceDomain: workspace.domain,
+    workspaceInboundDomain: workspace.inboundDomain,
+  });
 
   const rawSubject = thread.subject?.trim() || "Following up";
   const replySubject = /^re:/i.test(rawSubject)

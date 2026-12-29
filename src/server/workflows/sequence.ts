@@ -14,6 +14,7 @@ import {
   suppressions,
   threads,
   users,
+  workspaceDomains,
   workspaceMembers,
   workspaces,
 } from "../../db/schema";
@@ -23,6 +24,11 @@ import {
 } from "../../shared/gates";
 import type { PipelineStage } from "../../shared/taxonomy";
 import { randomHex } from "../crypto/vault";
+import {
+  extractEmailDomain as extractSenderEmailDomain,
+  resolveEffectiveDomainVerifiedAt,
+  resolveReplyToAddress,
+} from "../email/mailboxes";
 import {
   escapeHtml,
   renderEmailTemplate,
@@ -807,9 +813,14 @@ export async function executeSequenceStepSend(
   }
 
   // (c) Workspace-wide daily ramp cap AND hourly cap across all seats
+  const effectiveVerifiedAt = await resolveEffectiveDomainVerifiedAt(
+    db,
+    workspaceId,
+    workspace.domainVerifiedAt,
+  );
   const effectiveDailyCap = computeWorkspaceDailySendCap(
     workspace.dailySendCap,
-    workspace.domainVerifiedAt,
+    effectiveVerifiedAt,
     now,
   );
   const startOfDayIso = getStartOfLocalDayUtc(
@@ -1039,12 +1050,25 @@ export async function executeSequenceStepSend(
     }
   }
 
-  const inboundDomain =
-    workspace.inboundDomain?.trim() ||
-    (workspace.domain?.trim()
-      ? `reply.${workspace.domain.trim().toLowerCase()}`
-      : "reply.outliaz.local");
-  const replyTo = `replies+${threadId}@${inboundDomain}`;
+  const senderDomain = extractSenderEmailDomain(sender.fromEmail);
+  const [senderDomainRow] = senderDomain
+    ? await db
+        .select({ receivingEnabled: workspaceDomains.receivingEnabled })
+        .from(workspaceDomains)
+        .where(
+          and(
+            eq(workspaceDomains.workspaceId, workspaceId),
+            eq(workspaceDomains.domain, senderDomain),
+          ),
+        )
+    : [];
+  const replyTo = resolveReplyToAddress({
+    fromEmail: sender.fromEmail,
+    threadId,
+    mailboxDomainReceivingEnabled: Boolean(senderDomainRow?.receivingEnabled),
+    workspaceDomain: workspace.domain,
+    workspaceInboundDomain: workspace.inboundDomain,
+  });
 
   // 8. Load linked offer (if any), render subject/body, build signed unsubscribe URL
   let linkedOffer: typeof offers.$inferSelect | null = null;
