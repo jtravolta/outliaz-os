@@ -1,6 +1,7 @@
 import initialMigrationSql from "./migrations/0001_initial.sql?raw";
 import inboxMigrationSql from "./migrations/0002_inbox_threads_messages.sql?raw";
 import objectBlobsMigrationSql from "./migrations/0003_object_blobs_fallback.sql?raw";
+import mailboxesMigrationSql from "./migrations/0004_mailboxes_and_domains.sql?raw";
 
 function splitSqlStatements(sqlText: string): string[] {
   const withoutComments = sqlText
@@ -33,11 +34,11 @@ export async function applyMigrations(d1: D1Database): Promise<void> {
   const threadCols = await d1
     .prepare("PRAGMA table_info(threads)")
     .all<{ name: string }>();
-  const hasAssignedUserId = (threadCols.results ?? []).some(
-    (col) => col.name === "assigned_user_id",
+  const threadColNames = new Set(
+    (threadCols.results ?? []).map((col) => col.name),
   );
 
-  if (!hasAssignedUserId) {
+  if (!threadColNames.has("assigned_user_id")) {
     const statements = splitSqlStatements(inboxMigrationSql);
     await d1.batch(statements.map((stmt) => d1.prepare(stmt)));
   }
@@ -45,5 +46,12 @@ export async function applyMigrations(d1: D1Database): Promise<void> {
   const blobStmts = splitSqlStatements(objectBlobsMigrationSql);
   if (blobStmts.length > 0) {
     await d1.batch(blobStmts.map((stmt) => d1.prepare(stmt)));
+  }
+
+  if (!threadColNames.has("mailbox_id")) {
+    const mailboxStmts = splitSqlStatements(mailboxesMigrationSql);
+    if (mailboxStmts.length > 0) {
+      await d1.batch(mailboxStmts.map((stmt) => d1.prepare(stmt)));
+    }
   }
 }

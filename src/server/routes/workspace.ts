@@ -6,6 +6,7 @@ import {
   invitations,
   users,
   workspaceCredentials,
+  workspaceDomains,
   workspaceMembers,
   workspaces,
 } from "../../db/schema";
@@ -21,6 +22,7 @@ import {
   encryptSecret,
   randomHex,
 } from "../crypto/vault";
+import { syncDefaultMailboxFromMemberSeat } from "../email/mailboxes";
 import {
   type AppEnv,
   requireRole,
@@ -159,6 +161,22 @@ workspaceRoutes.patch("/", requireRole("OWNER", "ADMIN"), async (c) => {
     .update(workspaces)
     .set(updates)
     .where(eq(workspaces.id, session.workspaceId));
+
+  if (typeof updates.domain === "string" && updates.domain.trim()) {
+    const normalizedDom = updates.domain.trim().toLowerCase();
+    await db
+      .insert(workspaceDomains)
+      .values({
+        id: `dom_${randomHex(12)}`,
+        workspaceId: session.workspaceId,
+        domain: normalizedDom,
+        sendingEnabled: true,
+        receivingEnabled: Boolean(updates.inboundDomain?.trim()),
+        inboundSubdomain: updates.inboundDomain ?? null,
+        verifiedAt: updates.domainVerifiedAt ?? null,
+      })
+      .onConflictDoNothing();
+  }
 
   const [updated] = await db
     .select()
@@ -342,6 +360,19 @@ workspaceRoutes.patch(
           eq(workspaceMembers.workspaceId, session.workspaceId),
         ),
       );
+
+    if (
+      updated &&
+      (parsed.data.senderEmail !== undefined ||
+        parsed.data.senderName !== undefined)
+    ) {
+      await syncDefaultMailboxFromMemberSeat(db, {
+        workspaceId: session.workspaceId,
+        userId: updated.userId,
+        senderEmail: updated.senderEmail,
+        senderName: updated.senderName,
+      });
+    }
 
     return c.json({ member: updated }, 200);
   },

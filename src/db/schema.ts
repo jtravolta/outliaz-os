@@ -205,6 +205,113 @@ export const invitations = sqliteTable(
   ],
 );
 
+export const workspaceDomains = sqliteTable(
+  "workspace_domains",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    domain: text("domain").notNull(),
+    resendDomainId: text("resend_domain_id"),
+    sendingEnabled: integer("sending_enabled", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    receivingEnabled: integer("receiving_enabled", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    inboundSubdomain: text("inbound_subdomain"),
+    verifiedAt: text("verified_at"),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (table) => [
+    uniqueIndex("workspace_domains_ws_domain_uidx").on(
+      table.workspaceId,
+      table.domain,
+    ),
+  ],
+);
+
+export const mailboxes = sqliteTable(
+  "mailboxes",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    domainId: text("domain_id").references(() => workspaceDomains.id, {
+      onDelete: "set null",
+    }),
+    email: text("email").notNull(),
+    emailNormalized: text("email_normalized").notNull(),
+    displayName: text("display_name").notNull(),
+    ownership: text("ownership", { enum: ["PERSONAL", "SHARED"] })
+      .notNull()
+      .default("PERSONAL"),
+    ownerUserId: text("owner_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    visibility: text("visibility", { enum: ["TEAM", "PRIVATE"] })
+      .notNull()
+      .default("TEAM"),
+    sharedAccessMode: text("shared_access_mode", {
+      enum: ["ALL_MEMBERS", "SELECTED"],
+    })
+      .notNull()
+      .default("ALL_MEMBERS"),
+    isDefault: integer("is_default", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    status: text("status", { enum: ["ACTIVE", "PAUSED"] })
+      .notNull()
+      .default("ACTIVE"),
+    dailySendCap: integer("daily_send_cap").notNull().default(40),
+    signatureText: text("signature_text"),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+    updatedAt: text("updated_at")
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (table) => [
+    uniqueIndex("mailboxes_ws_email_uidx").on(
+      table.workspaceId,
+      table.emailNormalized,
+    ),
+    index("mailboxes_ws_owner_idx").on(
+      table.workspaceId,
+      table.ownerUserId,
+      table.status,
+    ),
+  ],
+);
+
+export const mailboxMembers = sqliteTable(
+  "mailbox_members",
+  {
+    mailboxId: text("mailbox_id")
+      .notNull()
+      .references(() => mailboxes.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    canSend: integer("can_send", { mode: "boolean" }).notNull().default(true),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (table) => [
+    primaryKey({ columns: [table.mailboxId, table.userId] }),
+    index("mailbox_members_ws_user_idx").on(table.workspaceId, table.userId),
+  ],
+);
+
 // ============================================================================
 // 2. Taxonomy
 // ============================================================================
@@ -651,6 +758,9 @@ export const enrollments = sqliteTable(
     enrolledByUserId: text("enrolled_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    mailboxId: text("mailbox_id").references(() => mailboxes.id, {
+      onDelete: "set null",
+    }),
     enrolledAt: text("enrolled_at")
       .notNull()
       .default(sql`(CURRENT_TIMESTAMP)`),
@@ -696,6 +806,9 @@ export const threads = sqliteTable(
     assignedUserId: text("assigned_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    mailboxId: text("mailbox_id").references(() => mailboxes.id, {
+      onDelete: "set null",
+    }),
     subject: text("subject"),
     contactEmail: text("contact_email"),
     contactEmailNormalized: text("contact_email_normalized"),
@@ -725,6 +838,11 @@ export const threads = sqliteTable(
       table.workspaceId,
       table.assignedUserId,
     ),
+    index("threads_ws_mailbox_last_msg_idx").on(
+      table.workspaceId,
+      table.mailboxId,
+      table.lastMessageAt,
+    ),
   ],
 );
 
@@ -749,6 +867,9 @@ export const messages = sqliteTable(
       { onDelete: "set null" },
     ),
     sentByUserId: text("sent_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    mailboxId: text("mailbox_id").references(() => mailboxes.id, {
       onDelete: "set null",
     }),
     direction: text("direction", { enum: ["OUTBOUND", "INBOUND"] }).notNull(),
@@ -791,6 +912,12 @@ export const messages = sqliteTable(
     index("messages_ws_provider_msg_idx").on(
       table.workspaceId,
       table.providerMessageId,
+    ),
+    index("messages_ws_mailbox_sent_idx").on(
+      table.workspaceId,
+      table.mailboxId,
+      table.direction,
+      table.sentAt,
     ),
   ],
 );

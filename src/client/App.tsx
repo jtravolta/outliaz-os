@@ -230,6 +230,7 @@ export function App() {
           />
         ) : activeTab === "inbox" ? (
           <InboxPage
+            session={session}
             members={members}
             onUnreadCountChange={setUnreadCount}
             onToast={showToast}

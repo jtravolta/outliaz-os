@@ -15,23 +15,36 @@ import {
 import { computeWorkspaceDailySendCap } from "../../shared/gates";
 import { normalizeEmail } from "../auth/service";
 import { randomHex } from "../crypto/vault";
+import {
+  canSendFromMailbox,
+  canViewMailbox,
+  getMailboxSentCountToday,
+  getStartOfLocalDayIso,
+  loadWorkspaceMailboxContext,
+  type MailboxRow,
+  SENT_MAILBOX_STATUSES,
+  toMailboxSummary,
+} from "../email/mailboxes";
 import { sendResendEmail, textToHtml } from "../email/resend";
 import { log } from "../env";
 import { type AppEnv, requireSession } from "../middleware/session";
-
-const SENT_MESSAGE_STATUSES = [
-  "SENT",
-  "DELIVERED",
-  "OPENED",
-  "CLICKED",
-  "BOUNCED",
-] as const;
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const MESSAGE_PREVIEW_MAX_LEN = 180;
 
 const replyBodySchema = z.object({
   body: z.string().trim().min(1, "Reply body is required").max(20000),
+  mailboxId: z.string().trim().min(1).optional(),
+  includeSignature: z.boolean().optional(),
+});
+
+const composeEmailSchema = z.object({
+  mailboxId: z.string().trim().min(1, "From address is required"),
+  toEmail: z.string().trim().email("Valid recipient email is required").max(254),
+  contactName: z.string().trim().max(160).optional(),
+  subject: z.string().trim().min(1, "Subject is required").max(300),
+  body: z.string().trim().min(1, "Message body is required").max(20000),
+  includeSignature: z.boolean().optional(),
 });
 
 const assignThreadSchema = z.object({
@@ -61,82 +74,76 @@ function extractDomain(email: string): string {
   return email.slice(atIdx + 1).trim().toLowerCase() || "outliaz.local";
 }
 
-function normalizeTimezone(tz: string | null | undefined): string {
-  const candidate = tz?.trim() || "UTC";
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: candidate });
-    return candidate;
-  } catch {
-    return "UTC";
-  }
-}
-
-function getStartOfLocalDayIso(now: Date, timeZone: string): string {
-  const tz = normalizeTimezone(timeZone);
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
-  const getParts = (d: Date) => {
-    const parts = formatter.formatToParts(d);
-    const get = (type: string) =>
-      Number.parseInt(parts.find((p) => p.type === type)?.value ?? "0", 10);
-    const rawHour = get("hour");
-    return {
-      year: get("year"),
-      month: get("month"),
-      day: get("day"),
-      hour: rawHour === 24 ? 0 : rawHour,
-      minute: get("minute"),
-      second: get("second"),
-    };
-  };
-  const local = getParts(now);
-  const wallUtc = Date.UTC(local.year, local.month - 1, local.day, 0, 0, 0);
-  let guess = wallUtc;
-  for (let i = 0; i < 2; i++) {
-    const p = getParts(new Date(guess));
-    const rendered = Date.UTC(
-      p.year,
-      p.month - 1,
-      p.day,
-      p.hour,
-      p.minute,
-      p.second,
-    );
-    const diff = rendered - wallUtc;
-    if (diff === 0) break;
-    guess -= diff;
-  }
-  return new Date(guess).toISOString();
+function appendSignature(
+  body: string,
+  signature: string | null | undefined,
+  includeSignature: boolean | undefined,
+): string {
+  if (includeSignature === false) return body;
+  const sig = signature?.trim();
+  if (!sig) return body;
+  return `${body}\n\n${sig}`;
 }
 
 export const inboxRoutes = new Hono<AppEnv>();
 
 inboxRoutes.use("*", requireSession);
 
-// GET /api/inbox?filter=all|unread|mine|bounces
+// GET /api/inbox?scope=all|mine|shared&mailboxId=...&filter=all|unread|mine|bounces
 inboxRoutes.get("/", async (c) => {
   const session = c.get("session");
   const filter = (c.req.query("filter") ?? "all").toLowerCase();
+  const scope = (c.req.query("scope") ?? "all").toLowerCase();
+  const mailboxIdParam = c.req.query("mailboxId")?.trim() || null;
   const db = createDb(c.env.DB);
   const workspaceId = session.workspaceId;
+  const actor = { userId: session.userId, role: session.role };
 
-  const allThreads = await db
-    .select()
-    .from(threads)
-    .where(eq(threads.workspaceId, workspaceId))
-    .orderBy(desc(threads.lastMessageAt), desc(threads.createdAt));
+  const [allThreads, mbCtx] = await Promise.all([
+    db
+      .select()
+      .from(threads)
+      .where(eq(threads.workspaceId, workspaceId))
+      .orderBy(desc(threads.lastMessageAt), desc(threads.createdAt)),
+    loadWorkspaceMailboxContext(db, workspaceId),
+  ]);
 
-  const unreadThreadCount = allThreads.filter((t) => t.unreadCount > 0).length;
+  // Enforce mailbox privacy & shared membership visibility server-side
+  const visibleThreads = allThreads.filter((t) => {
+    if (!t.mailboxId) return true;
+    const mb = mbCtx.mailboxById.get(t.mailboxId);
+    if (!mb) return true;
+    return canViewMailbox(
+      mb,
+      actor,
+      mbCtx.sharedMemberIdsByMailbox.get(mb.id) ?? new Set(),
+    );
+  });
 
-  const filteredThreads = allThreads.filter((t) => {
+  const unreadThreadCount = visibleThreads.filter(
+    (t) => t.unreadCount > 0,
+  ).length;
+
+  const scopedThreads = visibleThreads.filter((t) => {
+    if (mailboxIdParam) {
+      return t.mailboxId === mailboxIdParam;
+    }
+    if (scope === "mine") {
+      if (!t.mailboxId) return false;
+      const mb = mbCtx.mailboxById.get(t.mailboxId);
+      return Boolean(
+        mb && mb.ownership === "PERSONAL" && mb.ownerUserId === session.userId,
+      );
+    }
+    if (scope === "shared") {
+      if (!t.mailboxId) return false;
+      const mb = mbCtx.mailboxById.get(t.mailboxId);
+      return Boolean(mb && mb.ownership === "SHARED");
+    }
+    return true;
+  });
+
+  const filteredThreads = scopedThreads.filter((t) => {
     if (filter === "unread") return t.unreadCount > 0;
     if (filter === "mine") return t.assignedUserId === session.userId;
     if (filter === "bounces") return t.status === "BOUNCED";
@@ -212,17 +219,284 @@ inboxRoutes.get("/", async (c) => {
 
   return c.json(
     {
-      threads: filteredThreads.map((t) => ({
-        ...t,
-        unread: t.unreadCount > 0,
-        assignedUserName: t.assignedUserId
-          ? (userNameMap.get(t.assignedUserId) ?? null)
-          : null,
-        prospect: t.prospectId ? (prospectMap.get(t.prospectId) ?? null) : null,
-      })),
+      threads: filteredThreads.map((t) => {
+        const mb = t.mailboxId ? mbCtx.mailboxById.get(t.mailboxId) : undefined;
+        return {
+          ...t,
+          unread: t.unreadCount > 0,
+          assignedUserName: t.assignedUserId
+            ? (userNameMap.get(t.assignedUserId) ?? null)
+            : null,
+          prospect: t.prospectId ? (prospectMap.get(t.prospectId) ?? null) : null,
+          mailbox: mb ? toMailboxSummary(mb, mbCtx) : null,
+        };
+      }),
       unreadThreadCount,
     },
     200,
+  );
+});
+
+// POST /api/inbox/compose — Start a new 1:1 email thread from an allowed active mailbox
+inboxRoutes.post("/compose", async (c) => {
+  const session = c.get("session");
+  const workspaceId = session.workspaceId;
+  const actor = { userId: session.userId, role: session.role };
+
+  let rawJson: unknown;
+  try {
+    rawJson = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON body" }, 400);
+  }
+
+  const parsed = composeEmailSchema.safeParse(rawJson);
+  if (!parsed.success) {
+    return c.json(
+      { error: "Validation failed", details: parsed.error.flatten() },
+      400,
+    );
+  }
+
+  const db = createDb(c.env.DB);
+  const [workspace] = await db
+    .select()
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId));
+
+  if (!workspace || !workspace.sendingEnabled) {
+    return c.json({ error: "Workspace sending is disabled" }, 409);
+  }
+
+  const mbCtx = await loadWorkspaceMailboxContext(db, workspaceId);
+  const senderMailbox = mbCtx.mailboxById.get(parsed.data.mailboxId);
+  if (!senderMailbox) {
+    return c.json({ error: "Selected mailbox not found" }, 404);
+  }
+
+  const sendSet =
+    mbCtx.sharedSendMemberIdsByMailbox.get(senderMailbox.id) ?? new Set();
+  if (!canSendFromMailbox(senderMailbox, actor, sendSet)) {
+    return c.json(
+      { error: "You do not have permission to send from this email address" },
+      403,
+    );
+  }
+
+  if (senderMailbox.status !== "ACTIVE") {
+    return c.json({ error: "Selected email address is paused" }, 409);
+  }
+
+  const recipientEmail = parsed.data.toEmail.trim();
+  const recipientEmailNormalized = normalizeEmail(recipientEmail);
+
+  const [suppressed] = await db
+    .select({ id: suppressions.id, reason: suppressions.reason })
+    .from(suppressions)
+    .where(
+      and(
+        eq(suppressions.workspaceId, workspaceId),
+        eq(suppressions.emailNormalized, recipientEmailNormalized),
+      ),
+    );
+  if (suppressed) {
+    return c.json(
+      { error: `Recipient is suppressed (${suppressed.reason})` },
+      409,
+    );
+  }
+
+  const [matchedProspect] = await db
+    .select()
+    .from(prospects)
+    .where(
+      and(
+        eq(prospects.workspaceId, workspaceId),
+        eq(prospects.contactEmailNormalized, recipientEmailNormalized),
+      ),
+    );
+  if (matchedProspect && matchedProspect.contactability !== "OK") {
+    return c.json(
+      {
+        error: `Cannot send: prospect contactability is ${matchedProspect.contactability}`,
+      },
+      409,
+    );
+  }
+
+  // Enforce workspace caps AND per-mailbox daily cap
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const startOfDayIso = getStartOfLocalDayIso(now, workspace.timezone);
+  const effectiveDailyCap = computeWorkspaceDailySendCap(
+    workspace.dailySendCap,
+    workspace.domainVerifiedAt,
+    now,
+  );
+
+  const [dailyCountRow] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.workspaceId, workspaceId),
+        eq(messages.direction, "OUTBOUND"),
+        inArray(messages.status, [...SENT_MAILBOX_STATUSES]),
+        gte(messages.sentAt, startOfDayIso),
+      ),
+    );
+  if (effectiveDailyCap <= 0 || Number(dailyCountRow?.count ?? 0) >= effectiveDailyCap) {
+    return c.json({ error: "Workspace daily send cap reached" }, 409);
+  }
+
+  const oneHourAgoIso = new Date(now.getTime() - ONE_HOUR_MS).toISOString();
+  const [hourlyCountRow] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.workspaceId, workspaceId),
+        eq(messages.direction, "OUTBOUND"),
+        inArray(messages.status, [...SENT_MAILBOX_STATUSES]),
+        gte(messages.sentAt, oneHourAgoIso),
+      ),
+    );
+  if (Number(hourlyCountRow?.count ?? 0) >= workspace.hourlySendCap) {
+    return c.json({ error: "Workspace hourly send cap reached" }, 409);
+  }
+
+  const mailboxSentToday = await getMailboxSentCountToday(
+    db,
+    workspaceId,
+    senderMailbox.id,
+    startOfDayIso,
+  );
+  if (mailboxSentToday >= senderMailbox.dailySendCap) {
+    return c.json(
+      { error: `Daily send cap reached for ${senderMailbox.email}` },
+      409,
+    );
+  }
+
+  const threadId = `thr_${randomHex(12)}`;
+  const inboundDomain =
+    workspace.inboundDomain?.trim() ||
+    (workspace.domain?.trim()
+      ? `reply.${workspace.domain.trim().toLowerCase()}`
+      : "reply.outliaz.local");
+  const replyTo = `replies+${threadId}@${inboundDomain}`;
+
+  const bodyText = appendSignature(
+    parsed.data.body,
+    senderMailbox.signatureText,
+    parsed.data.includeSignature,
+  );
+  const bodyHtml = textToHtml(bodyText);
+
+  const sendResult = await sendResendEmail(c.env, db, workspaceId, {
+    fromName: senderMailbox.displayName,
+    fromEmail: senderMailbox.email,
+    replyTo,
+    to: recipientEmail,
+    subject: parsed.data.subject,
+    text: bodyText,
+    html: bodyHtml,
+  });
+
+  const preview = buildPreview(bodyText);
+  const newThread = {
+    id: threadId,
+    workspaceId,
+    prospectId: matchedProspect?.id ?? null,
+    enrollmentId: null,
+    assignedUserId: session.userId,
+    mailboxId: senderMailbox.id,
+    subject: parsed.data.subject,
+    contactEmail: recipientEmail,
+    contactEmailNormalized: recipientEmailNormalized,
+    status: "WAITING" as const,
+    lastMessageAt: nowIso,
+    lastMessagePreview: preview,
+    unreadCount: 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  await db.insert(threads).values(newThread);
+
+  const messageId = `msg_${randomHex(12)}`;
+  const newMessage = {
+    id: messageId,
+    workspaceId,
+    threadId,
+    prospectId: matchedProspect?.id ?? null,
+    enrollmentId: null,
+    sequenceStepId: null,
+    sentByUserId: session.userId,
+    mailboxId: senderMailbox.id,
+    direction: "OUTBOUND" as const,
+    channel: "EMAIL",
+    fromEmail: senderMailbox.email,
+    toEmail: recipientEmail,
+    subject: parsed.data.subject,
+    bodyText,
+    bodyHtml,
+    providerMessageId: sendResult.providerMessageId,
+    messageIdHeader: sendResult.messageIdHeader,
+    inReplyTo: null,
+    referencesHeader: null,
+    status: "SENT" as const,
+    errorMessage: null,
+    sentAt: nowIso,
+    receivedAt: null,
+    openedAt: null,
+    clickedAt: null,
+    bouncedAt: null,
+    createdAt: nowIso,
+  };
+  await db.insert(messages).values(newMessage);
+
+  if (matchedProspect) {
+    await db.insert(prospectEvents).values({
+      id: `pe_${randomHex(12)}`,
+      workspaceId,
+      prospectId: matchedProspect.id,
+      actorUserId: session.userId,
+      kind: "INBOX_REPLY_SENT",
+      reason: "Sent direct email from inbox",
+      payloadJson: JSON.stringify({
+        threadId,
+        messageId,
+        mailboxId: senderMailbox.id,
+        providerMessageId: sendResult.providerMessageId,
+      }),
+      createdAt: nowIso,
+    });
+  }
+
+  return c.json(
+    {
+      thread: {
+        ...newThread,
+        unread: false,
+        assignedUserName: session.name,
+        mailbox: toMailboxSummary(senderMailbox, mbCtx),
+        prospect: matchedProspect
+          ? {
+              id: matchedProspect.id,
+              businessName: matchedProspect.businessName,
+              contactName: matchedProspect.contactName,
+              contactEmail: matchedProspect.contactEmail,
+              stage: matchedProspect.stage,
+              contactability: matchedProspect.contactability,
+              contactQuality: matchedProspect.contactQuality,
+              fit: matchedProspect.fit,
+              priority: matchedProspect.priority,
+            }
+          : null,
+      },
+      message: newMessage,
+    },
+    201,
   );
 });
 
@@ -233,13 +507,31 @@ inboxRoutes.get("/:threadId", async (c) => {
   const markRead = c.req.query("markRead") === "true";
   const db = createDb(c.env.DB);
   const workspaceId = session.workspaceId;
+  const actor = { userId: session.userId, role: session.role };
 
-  const [thread] = await db
-    .select()
-    .from(threads)
-    .where(and(eq(threads.id, threadId), eq(threads.workspaceId, workspaceId)));
+  const [[thread], mbCtx] = await Promise.all([
+    db
+      .select()
+      .from(threads)
+      .where(and(eq(threads.id, threadId), eq(threads.workspaceId, workspaceId))),
+    loadWorkspaceMailboxContext(db, workspaceId),
+  ]);
 
   if (!thread) {
+    return c.json({ error: "Thread not found" }, 404);
+  }
+
+  const threadMailbox = thread.mailboxId
+    ? mbCtx.mailboxById.get(thread.mailboxId)
+    : undefined;
+  if (
+    threadMailbox &&
+    !canViewMailbox(
+      threadMailbox,
+      actor,
+      mbCtx.sharedMemberIdsByMailbox.get(threadMailbox.id) ?? new Set(),
+    )
+  ) {
     return c.json({ error: "Thread not found" }, 404);
   }
 
@@ -316,6 +608,7 @@ inboxRoutes.get("/:threadId", async (c) => {
         ...currentThread,
         unread: currentThread.unreadCount > 0,
         assignedUserName,
+        mailbox: threadMailbox ? toMailboxSummary(threadMailbox, mbCtx) : null,
       },
       messages: threadMessages,
       prospect: prospectSummary,
@@ -329,6 +622,7 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
   const session = c.get("session");
   const threadId = c.req.param("threadId");
   const workspaceId = session.workspaceId;
+  const actor = { userId: session.userId, role: session.role };
 
   let rawJson: unknown;
   try {
@@ -347,12 +641,29 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
 
   const db = createDb(c.env.DB);
 
-  const [thread] = await db
-    .select()
-    .from(threads)
-    .where(and(eq(threads.id, threadId), eq(threads.workspaceId, workspaceId)));
+  const [[thread], mbCtx] = await Promise.all([
+    db
+      .select()
+      .from(threads)
+      .where(and(eq(threads.id, threadId), eq(threads.workspaceId, workspaceId))),
+    loadWorkspaceMailboxContext(db, workspaceId),
+  ]);
 
   if (!thread) {
+    return c.json({ error: "Thread not found" }, 404);
+  }
+
+  const threadMailbox = thread.mailboxId
+    ? mbCtx.mailboxById.get(thread.mailboxId)
+    : undefined;
+  if (
+    threadMailbox &&
+    !canViewMailbox(
+      threadMailbox,
+      actor,
+      mbCtx.sharedMemberIdsByMailbox.get(threadMailbox.id) ?? new Set(),
+    )
+  ) {
     return c.json({ error: "Thread not found" }, 404);
   }
 
@@ -429,7 +740,7 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
       and(
         eq(messages.workspaceId, workspaceId),
         eq(messages.direction, "OUTBOUND"),
-        inArray(messages.status, [...SENT_MESSAGE_STATUSES]),
+        inArray(messages.status, [...SENT_MAILBOX_STATUSES]),
         gte(messages.sentAt, startOfDayIso),
       ),
     );
@@ -446,7 +757,7 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
       and(
         eq(messages.workspaceId, workspaceId),
         eq(messages.direction, "OUTBOUND"),
-        inArray(messages.status, [...SENT_MESSAGE_STATUSES]),
+        inArray(messages.status, [...SENT_MAILBOX_STATUSES]),
         gte(messages.sentAt, oneHourAgoIso),
       ),
     );
@@ -455,34 +766,121 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
     return c.json({ error: "Workspace hourly send cap reached" }, 409);
   }
 
-  // Resolve replying seat's verified From identity
-  const [seatMember] = await db
-    .select({
-      senderName: workspaceMembers.senderName,
-      senderEmail: workspaceMembers.senderEmail,
-    })
-    .from(workspaceMembers)
-    .where(
-      and(
-        eq(workspaceMembers.workspaceId, workspaceId),
-        eq(workspaceMembers.userId, session.userId),
-        eq(workspaceMembers.status, "ACTIVE"),
-      ),
-    );
+  // Resolve sender mailbox (explicit mailboxId -> thread mailbox if sendable -> user's default active mailbox -> legacy workspace_members fallback)
+  let resolvedMailbox: MailboxRow | null = null;
 
-  const fromEmail =
-    seatMember?.senderEmail?.trim() || session.senderEmail?.trim() || "";
-  if (!fromEmail) {
-    return c.json(
-      { error: "Replying seat has no verified sender email configured" },
-      409,
+  if (parsed.data.mailboxId) {
+    const requested = mbCtx.mailboxById.get(parsed.data.mailboxId);
+    if (!requested) {
+      return c.json({ error: "Selected mailbox not found" }, 404);
+    }
+    const sendSet =
+      mbCtx.sharedSendMemberIdsByMailbox.get(requested.id) ?? new Set();
+    if (!canSendFromMailbox(requested, actor, sendSet)) {
+      return c.json(
+        { error: "You do not have permission to send from this email address" },
+        403,
+      );
+    }
+    if (requested.status !== "ACTIVE") {
+      return c.json({ error: "Selected email address is paused" }, 409);
+    }
+    const mbSentToday = await getMailboxSentCountToday(
+      db,
+      workspaceId,
+      requested.id,
+      startOfDayIso,
     );
+    if (mbSentToday >= requested.dailySendCap) {
+      return c.json(
+        { error: `Daily send cap reached for ${requested.email}` },
+        409,
+      );
+    }
+    resolvedMailbox = requested;
+  } else {
+    const sendableOwnedOrShared = mbCtx.mailboxes.filter((mb) => {
+      const sendSet =
+        mbCtx.sharedSendMemberIdsByMailbox.get(mb.id) ?? new Set();
+      return mb.status === "ACTIVE" && canSendFromMailbox(mb, actor, sendSet);
+    });
+
+    const candidates: MailboxRow[] = [];
+    if (
+      threadMailbox &&
+      sendableOwnedOrShared.some((m) => m.id === threadMailbox.id)
+    ) {
+      candidates.push(threadMailbox);
+    }
+    const personalDefault = sendableOwnedOrShared.find(
+      (m) =>
+        m.ownership === "PERSONAL" &&
+        m.ownerUserId === session.userId &&
+        m.isDefault &&
+        m.id !== threadMailbox?.id,
+    );
+    if (personalDefault) candidates.push(personalDefault);
+    for (const m of sendableOwnedOrShared) {
+      if (!candidates.some((cItem) => cItem.id === m.id)) {
+        candidates.push(m);
+      }
+    }
+
+    for (const candidate of candidates) {
+      const mbSent = await getMailboxSentCountToday(
+        db,
+        workspaceId,
+        candidate.id,
+        startOfDayIso,
+      );
+      if (mbSent < candidate.dailySendCap) {
+        resolvedMailbox = candidate;
+        break;
+      }
+    }
+
+    if (!resolvedMailbox && candidates.length > 0) {
+      return c.json(
+        { error: `Daily send cap reached for ${candidates[0].email}` },
+        409,
+      );
+    }
   }
-  const fromName =
-    seatMember?.senderName?.trim() ||
-    session.senderName?.trim() ||
-    session.name ||
-    workspace.name;
+
+  let fromEmail = "";
+  let fromName = "";
+  if (resolvedMailbox) {
+    fromEmail = resolvedMailbox.email;
+    fromName = resolvedMailbox.displayName;
+  } else {
+    const [seatMember] = await db
+      .select({
+        senderName: workspaceMembers.senderName,
+        senderEmail: workspaceMembers.senderEmail,
+      })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, session.userId),
+          eq(workspaceMembers.status, "ACTIVE"),
+        ),
+      );
+
+    fromEmail =
+      seatMember?.senderEmail?.trim() || session.senderEmail?.trim() || "";
+    if (!fromEmail) {
+      return c.json(
+        { error: "Replying seat has no verified sender email configured" },
+        409,
+      );
+    }
+    fromName =
+      seatMember?.senderName?.trim() ||
+      session.senderName?.trim() ||
+      session.name ||
+      workspace.name;
+  }
 
   // Build In-Reply-To & References from thread history
   const priorMessages = await db
@@ -531,7 +929,11 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
     ? rawSubject
     : `Re: ${rawSubject}`;
 
-  const bodyText = parsed.data.body;
+  const bodyText = appendSignature(
+    parsed.data.body,
+    resolvedMailbox?.signatureText,
+    parsed.data.includeSignature,
+  );
   const bodyHtml = textToHtml(bodyText);
 
   const sendResult = await sendResendEmail(c.env, db, workspaceId, {
@@ -555,6 +957,7 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
     enrollmentId: thread.enrollmentId,
     sequenceStepId: null,
     sentByUserId: session.userId,
+    mailboxId: resolvedMailbox?.id ?? thread.mailboxId ?? null,
     direction: "OUTBOUND" as const,
     channel: "EMAIL",
     fromEmail,
@@ -578,12 +981,14 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
 
   await db.insert(messages).values(newMessage);
 
+  const nextThreadMailboxId = thread.mailboxId ?? resolvedMailbox?.id ?? null;
   const preview = buildPreview(bodyText);
   await db
     .update(threads)
     .set({
       unreadCount: 0,
       status: "WAITING",
+      mailboxId: nextThreadMailboxId,
       lastMessageAt: nowIso,
       lastMessagePreview: preview,
       updatedAt: nowIso,
@@ -601,6 +1006,7 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
       payloadJson: JSON.stringify({
         threadId,
         messageId,
+        mailboxId: resolvedMailbox?.id ?? null,
         providerMessageId: sendResult.providerMessageId,
       }),
       createdAt: nowIso,
@@ -611,14 +1017,21 @@ inboxRoutes.post("/:threadId/reply", async (c) => {
     workspaceId,
     threadId,
     messageId,
+    mailboxId: resolvedMailbox?.id ?? null,
     sentByUserId: session.userId,
   });
+
+  const finalMb = nextThreadMailboxId
+    ? mbCtx.mailboxById.get(nextThreadMailboxId)
+    : undefined;
 
   return c.json(
     {
       message: newMessage,
       thread: {
         ...thread,
+        mailboxId: nextThreadMailboxId,
+        mailbox: finalMb ? toMailboxSummary(finalMb, mbCtx) : null,
         unreadCount: 0,
         unread: false,
         status: "WAITING",
@@ -636,6 +1049,7 @@ inboxRoutes.patch("/:threadId/assign", async (c) => {
   const session = c.get("session");
   const threadId = c.req.param("threadId");
   const workspaceId = session.workspaceId;
+  const actor = { userId: session.userId, role: session.role };
 
   let rawJson: unknown;
   try {
@@ -653,12 +1067,29 @@ inboxRoutes.patch("/:threadId/assign", async (c) => {
   }
 
   const db = createDb(c.env.DB);
-  const [thread] = await db
-    .select()
-    .from(threads)
-    .where(and(eq(threads.id, threadId), eq(threads.workspaceId, workspaceId)));
+  const [[thread], mbCtx] = await Promise.all([
+    db
+      .select()
+      .from(threads)
+      .where(and(eq(threads.id, threadId), eq(threads.workspaceId, workspaceId))),
+    loadWorkspaceMailboxContext(db, workspaceId),
+  ]);
 
   if (!thread) {
+    return c.json({ error: "Thread not found" }, 404);
+  }
+
+  const threadMailbox = thread.mailboxId
+    ? mbCtx.mailboxById.get(thread.mailboxId)
+    : undefined;
+  if (
+    threadMailbox &&
+    !canViewMailbox(
+      threadMailbox,
+      actor,
+      mbCtx.sharedMemberIdsByMailbox.get(threadMailbox.id) ?? new Set(),
+    )
+  ) {
     return c.json({ error: "Thread not found" }, 404);
   }
 
@@ -703,6 +1134,7 @@ inboxRoutes.patch("/:threadId/assign", async (c) => {
         ...thread,
         assignedUserId: parsed.data.assignedUserId,
         assignedUserName,
+        mailbox: threadMailbox ? toMailboxSummary(threadMailbox, mbCtx) : null,
         unread: thread.unreadCount > 0,
         updatedAt: nowIso,
       },
@@ -716,6 +1148,7 @@ inboxRoutes.patch("/:threadId", async (c) => {
   const session = c.get("session");
   const threadId = c.req.param("threadId");
   const workspaceId = session.workspaceId;
+  const actor = { userId: session.userId, role: session.role };
 
   let rawJson: unknown;
   try {
@@ -733,12 +1166,29 @@ inboxRoutes.patch("/:threadId", async (c) => {
   }
 
   const db = createDb(c.env.DB);
-  const [thread] = await db
-    .select()
-    .from(threads)
-    .where(and(eq(threads.id, threadId), eq(threads.workspaceId, workspaceId)));
+  const [[thread], mbCtx] = await Promise.all([
+    db
+      .select()
+      .from(threads)
+      .where(and(eq(threads.id, threadId), eq(threads.workspaceId, workspaceId))),
+    loadWorkspaceMailboxContext(db, workspaceId),
+  ]);
 
   if (!thread) {
+    return c.json({ error: "Thread not found" }, 404);
+  }
+
+  const threadMailbox = thread.mailboxId
+    ? mbCtx.mailboxById.get(thread.mailboxId)
+    : undefined;
+  if (
+    threadMailbox &&
+    !canViewMailbox(
+      threadMailbox,
+      actor,
+      mbCtx.sharedMemberIdsByMailbox.get(threadMailbox.id) ?? new Set(),
+    )
+  ) {
     return c.json({ error: "Thread not found" }, 404);
   }
 
@@ -777,6 +1227,7 @@ inboxRoutes.patch("/:threadId", async (c) => {
         unread: nextUnreadCount > 0,
         status: nextStatus,
         assignedUserName,
+        mailbox: threadMailbox ? toMailboxSummary(threadMailbox, mbCtx) : null,
         updatedAt: nowIso,
       },
     },

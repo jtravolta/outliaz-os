@@ -277,6 +277,46 @@ export interface InboxProspectSummary {
   priority: PriorityLevel;
 }
 
+export type MailboxOwnership = "PERSONAL" | "SHARED";
+export type MailboxVisibility = "TEAM" | "PRIVATE";
+export type MailboxSharedAccessMode = "ALL_MEMBERS" | "SELECTED";
+export type MailboxStatus = "ACTIVE" | "PAUSED";
+
+export interface MailboxSummary {
+  id: string;
+  email: string;
+  displayName: string;
+  ownership: MailboxOwnership;
+  ownerUserId: string | null;
+  ownerName: string | null;
+  visibility: MailboxVisibility;
+  sharedAccessMode: MailboxSharedAccessMode;
+  sharedMemberIds: string[];
+  isDefault: boolean;
+  status: MailboxStatus;
+  dailySendCap: number;
+  signatureText: string | null;
+}
+
+export interface MailboxRecord extends MailboxSummary {
+  sentToday: number;
+  unreadThreadCount?: number;
+  canSend: boolean;
+  canManage: boolean;
+}
+
+export interface WorkspaceDomainRecord {
+  id: string;
+  workspaceId: string;
+  domain: string;
+  resendDomainId: string | null;
+  sendingEnabled: boolean;
+  receivingEnabled: boolean;
+  inboundSubdomain: string | null;
+  verifiedAt: string | null;
+  createdAt: string;
+}
+
 export interface InboxThread {
   id: string;
   workspaceId: string;
@@ -284,6 +324,8 @@ export interface InboxThread {
   enrollmentId: string | null;
   assignedUserId: string | null;
   assignedUserName: string | null;
+  mailboxId?: string | null;
+  mailbox?: MailboxSummary | null;
   subject: string;
   contactEmail: string | null;
   status: "OPEN" | "WAITING" | "CLOSED" | "BOUNCED";
@@ -299,6 +341,7 @@ export interface InboxThread {
 export interface InboxMessage {
   id: string;
   threadId: string;
+  mailboxId?: string | null;
   direction: "OUTBOUND" | "INBOUND";
   fromEmail: string;
   toEmail: string;
@@ -766,21 +809,122 @@ export const sequencesApi = {
     ),
 };
 
+export const mailboxesApi = {
+  list: () =>
+    apiRequest<{
+      mailboxes: MailboxRecord[];
+      domains: WorkspaceDomainRecord[];
+    }>("/api/mailboxes"),
+  create: (payload: {
+    email: string;
+    displayName: string;
+    ownership?: MailboxOwnership;
+    ownerUserId?: string | null;
+    visibility?: MailboxVisibility;
+    sharedAccessMode?: MailboxSharedAccessMode;
+    sharedMemberIds?: string[];
+    dailySendCap?: number;
+    signatureText?: string | null;
+    isDefault?: boolean;
+  }) =>
+    apiRequest<{ mailbox: MailboxRecord }>("/api/mailboxes", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  update: (
+    mailboxId: string,
+    payload: {
+      displayName?: string;
+      status?: MailboxStatus;
+      dailySendCap?: number;
+      signatureText?: string | null;
+      visibility?: MailboxVisibility;
+      isDefault?: boolean;
+      ownerUserId?: string | null;
+      sharedAccessMode?: MailboxSharedAccessMode;
+      sharedMemberIds?: string[];
+    },
+  ) =>
+    apiRequest<{ mailbox: MailboxRecord }>(`/api/mailboxes/${mailboxId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  remove: (mailboxId: string) =>
+    apiRequest<{ ok: true; id: string }>(`/api/mailboxes/${mailboxId}`, {
+      method: "DELETE",
+    }),
+  syncDomains: () =>
+    apiRequest<{ domains: WorkspaceDomainRecord[]; syncedCount: number }>(
+      "/api/mailboxes/domains/sync",
+      { method: "POST" },
+    ),
+};
+
 export const inboxApi = {
-  list: (filter?: "all" | "unread" | "mine" | "bounces") => {
-    const qs = filter && filter !== "all" ? `?filter=${filter}` : "";
-    return apiRequest<InboxListResponse>(`/api/inbox${qs}`);
+  list: (
+    filterOrOpts?:
+      | "all"
+      | "unread"
+      | "mine"
+      | "bounces"
+      | {
+          filter?: "all" | "unread" | "mine" | "bounces";
+          scope?: "all" | "mine" | "shared";
+          mailboxId?: string | null;
+        },
+  ) => {
+    const params = new URLSearchParams();
+    if (typeof filterOrOpts === "string") {
+      if (filterOrOpts !== "all") params.set("filter", filterOrOpts);
+    } else if (filterOrOpts) {
+      if (filterOrOpts.filter && filterOrOpts.filter !== "all") {
+        params.set("filter", filterOrOpts.filter);
+      }
+      if (filterOrOpts.scope && filterOrOpts.scope !== "all") {
+        params.set("scope", filterOrOpts.scope);
+      }
+      if (filterOrOpts.mailboxId) {
+        params.set("mailboxId", filterOrOpts.mailboxId);
+      }
+    }
+    const qs = params.toString();
+    return apiRequest<InboxListResponse>(`/api/inbox${qs ? `?${qs}` : ""}`);
   },
   get: (threadId: string, opts?: { markRead?: boolean }) => {
     const qs = opts?.markRead ? "?markRead=true" : "";
     return apiRequest<InboxThreadDetailResponse>(`/api/inbox/${threadId}${qs}`);
   },
-  reply: (threadId: string, body: string) =>
+  reply: (
+    threadId: string,
+    body: string,
+    opts?: { mailboxId?: string; includeSignature?: boolean },
+  ) =>
     apiRequest<{ message: InboxMessage; thread: InboxThread }>(
       `/api/inbox/${threadId}/reply`,
       {
         method: "POST",
-        body: JSON.stringify({ body }),
+        body: JSON.stringify({
+          body,
+          ...(opts?.mailboxId ? { mailboxId: opts.mailboxId } : {}),
+          ...(opts?.includeSignature !== undefined
+            ? { includeSignature: opts.includeSignature }
+            : {}),
+        }),
+      },
+    ),
+  compose: (payload: {
+    mailboxId: string;
+    toEmail: string;
+    contactName?: string;
+    subject: string;
+    body: string;
+    includeSignature?: boolean;
+  }) =>
+    apiRequest<{ thread: InboxThread; message: InboxMessage }>(
+      "/api/inbox/compose",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
       },
     ),
   assign: (threadId: string, assignedUserId: string | null) =>

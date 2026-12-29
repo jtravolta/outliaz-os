@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { createDb, type DrizzleD1 } from "../../db/client";
 import {
+  mailboxes,
   messages,
   prospectEvents,
   prospects,
@@ -413,9 +414,39 @@ async function handleEmailReceived(
     matchedProspect = byEmailProspect ?? null;
   }
 
+  // 2b. Match receiving mailbox by recipient email address within workspaceId
+  const recipientEmailsNormalized = Array.from(
+    new Set(
+      allRecipients
+        .map((r) => extractEmailAddress(r))
+        .filter((e): e is string => Boolean(e))
+        .map((e) => normalizeEmail(e)),
+    ),
+  );
+
+  let matchedMailbox: typeof mailboxes.$inferSelect | null = null;
+  if (recipientEmailsNormalized.length > 0) {
+    const [byRecipient] = await db
+      .select()
+      .from(mailboxes)
+      .where(
+        and(
+          eq(mailboxes.workspaceId, workspaceId),
+          inArray(mailboxes.emailNormalized, recipientEmailsNormalized),
+        ),
+      );
+    matchedMailbox = byRecipient ?? null;
+  }
+
   // 3. Create or update thread
   const preview = buildPreview(received.text || received.subject);
   const threadId = matchedThread?.id ?? `thr_${randomHex(12)}`;
+  const resolvedMailboxId =
+    matchedThread?.mailboxId ?? matchedMailbox?.id ?? null;
+  const mailboxAutoAssignee =
+    matchedMailbox?.ownership === "PERSONAL"
+      ? (matchedMailbox.ownerUserId ?? null)
+      : null;
 
   if (!matchedThread) {
     await db.insert(threads).values({
@@ -423,7 +454,9 @@ async function handleEmailReceived(
       workspaceId,
       prospectId: matchedProspect?.id ?? null,
       enrollmentId: null,
-      assignedUserId: matchedProspect?.ownerUserId ?? null,
+      assignedUserId:
+        matchedProspect?.ownerUserId ?? mailboxAutoAssignee ?? null,
+      mailboxId: resolvedMailboxId,
       subject: received.subject || "(No subject)",
       contactEmail: senderEmail || null,
       contactEmailNormalized: senderEmailNormalized || null,
@@ -443,8 +476,12 @@ async function handleEmailReceived(
         lastMessageAt: receivedAt,
         lastMessagePreview: preview,
         prospectId: matchedThread.prospectId ?? matchedProspect?.id ?? null,
+        mailboxId: resolvedMailboxId,
         assignedUserId:
-          matchedThread.assignedUserId ?? matchedProspect?.ownerUserId ?? null,
+          matchedThread.assignedUserId ??
+          matchedProspect?.ownerUserId ??
+          mailboxAutoAssignee ??
+          null,
         updatedAt: nowIso,
       })
       .where(
@@ -462,6 +499,7 @@ async function handleEmailReceived(
     enrollmentId: matchedThread?.enrollmentId ?? null,
     sequenceStepId: null,
     sentByUserId: null,
+    mailboxId: matchedMailbox?.id ?? resolvedMailboxId,
     direction: "INBOUND",
     channel: "EMAIL",
     fromEmail: senderEmail || received.from || "unknown@inbound.local",
