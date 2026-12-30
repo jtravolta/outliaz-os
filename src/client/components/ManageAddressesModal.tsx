@@ -10,6 +10,7 @@ import {
   type WorkspaceDomainRecord,
   type WorkspaceMember,
 } from "../api/client";
+import { useGlideIndicator, usePresence } from "../lib/motion";
 
 export interface ManageAddressesModalProps {
   open: boolean;
@@ -36,7 +37,11 @@ export function ManageAddressesModal({
   onChanged,
   onToast,
 }: ManageAddressesModalProps) {
+  const { mounted, phase } = usePresence(open, 220);
   const [tab, setTab] = useState<ModalTab>(initialTab);
+  const [tabDir, setTabDir] = useState<"right" | "left">("right");
+  const { containerRef: tabsRef, rect: tabRect } =
+    useGlideIndicator<HTMLDivElement>(tab, [mounted]);
   const [editingId, setEditingId] = useState<string | "NEW" | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [syncingDomains, setSyncingDomains] = useState(false);
@@ -85,7 +90,7 @@ export function ManageAddressesModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, editingId, onClose]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const editingMailbox =
     editingId && editingId !== "NEW"
@@ -272,6 +277,7 @@ export function ManageAddressesModal({
   return (
     <div
       className="modal-backdrop"
+      data-state={phase}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -309,7 +315,7 @@ export function ManageAddressesModal({
           </div>
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
+            className="close-btn"
             onClick={onClose}
             aria-label="Close address manager"
           >
@@ -317,14 +323,34 @@ export function ManageAddressesModal({
           </button>
         </div>
 
-        <div className="settings-tabs" role="tablist">
+        <div
+          ref={tabsRef}
+          className="settings-tabs"
+          data-has-glide="true"
+          role="tablist"
+        >
+          {tabRect.visible ? (
+            <span
+              className="o-tab-indicator"
+              data-instant={tabRect.instant ? "true" : "false"}
+              style={{
+                transform: `translateX(${tabRect.x}px)`,
+                width: `${tabRect.width}px`,
+              }}
+              aria-hidden="true"
+            />
+          ) : null}
           <button
             type="button"
             role="tab"
+            data-glide-key="mine"
             aria-selected={tab === "mine"}
             className={`settings-tab${tab === "mine" ? " active" : ""}`}
             onClick={() => {
-              setTab("mine");
+              if (tab !== "mine") {
+                setTabDir("left");
+                setTab("mine");
+              }
               setEditingId(null);
             }}
           >
@@ -333,10 +359,14 @@ export function ManageAddressesModal({
           <button
             type="button"
             role="tab"
+            data-glide-key="team"
             aria-selected={tab === "team"}
             className={`settings-tab${tab === "team" ? " active" : ""}`}
             onClick={() => {
-              setTab("team");
+              if (tab !== "team") {
+                setTabDir("right");
+                setTab("team");
+              }
               setEditingId(null);
             }}
           >
@@ -344,7 +374,10 @@ export function ManageAddressesModal({
           </button>
         </div>
 
-        <div className="settings-body">
+        <div
+          key={`${tab}-${editingId ?? "list"}`}
+          className={`settings-body ${tabDir === "right" ? "o-slide-right" : "o-slide-left"}`}
+        >
           {errorMsg ? (
             <div className="inline-alert" role="alert">
               {errorMsg}

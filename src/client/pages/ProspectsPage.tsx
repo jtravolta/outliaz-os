@@ -44,7 +44,7 @@ function getStageDot(stage: PipelineStage): string {
   if (stage === "MEETING" || stage === "PROPOSAL") return "var(--info)";
   if (stage === "FOLLOW_UP") return "var(--warn)";
   if (stage === "DISQUALIFIED" || stage === "LOST") return "var(--danger)";
-  return "#8a8a97";
+  return "var(--text-muted)";
 }
 
 function getNextStepText(prospect: Prospect): string {

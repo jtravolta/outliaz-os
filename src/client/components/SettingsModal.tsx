@@ -11,6 +11,7 @@ import {
   type WorkspaceRole,
   type WorkspaceSummary,
 } from "../api/client";
+import { useGlideIndicator, usePresence } from "../lib/motion";
 
 export interface SettingsModalProps {
   open: boolean;
@@ -25,6 +26,7 @@ export interface SettingsModalProps {
 }
 
 type SettingsTab = "workspace" | "team" | "integrations";
+const SETTINGS_TAB_ORDER: SettingsTab[] = ["workspace", "team", "integrations"];
 
 interface CredentialMeta {
   kind: CredentialKind;
@@ -219,7 +221,24 @@ export function SettingsModal({
   onLogout,
   onToast,
 }: SettingsModalProps) {
+  const { mounted, phase } = usePresence(open, 220);
   const [tab, setTab] = useState<SettingsTab>("workspace");
+  const [tabDir, setTabDir] = useState<"right" | "left">("right");
+  const isOwner = session.role === "OWNER";
+  const canEditWorkspace = session.role === "OWNER" || session.role === "ADMIN";
+  const { containerRef: tabsRef, rect: tabRect } =
+    useGlideIndicator<HTMLDivElement>(tab, [mounted, isOwner]);
+
+  const selectTab = useCallback(
+    (next: SettingsTab) => {
+      if (next === tab) return;
+      const curIdx = SETTINGS_TAB_ORDER.indexOf(tab);
+      const nextIdx = SETTINGS_TAB_ORDER.indexOf(next);
+      setTabDir(nextIdx >= curIdx ? "right" : "left");
+      setTab(next);
+    },
+    [tab],
+  );
 
   // Workspace & Delivery state
   const [name, setName] = useState(workspace.name);
@@ -271,9 +290,6 @@ export function SettingsModal({
   >(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const isOwner = session.role === "OWNER";
-  const canEditWorkspace = session.role === "OWNER" || session.role === "ADMIN";
 
   const loadCredentials = useCallback(async () => {
     if (!isOwner) return;
@@ -334,7 +350,7 @@ export function SettingsModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, openHelp, onClose]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   async function handleSaveWorkspace(e: React.FormEvent) {
     e.preventDefault();
@@ -531,6 +547,7 @@ export function SettingsModal({
   return (
     <div
       className="modal-backdrop"
+      data-state={phase}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -576,25 +593,40 @@ export function SettingsModal({
         </div>
 
         <div
+          ref={tabsRef}
           className="settings-tabs"
+          data-has-glide="true"
           role="tablist"
           aria-label="Settings sections"
         >
+          {tabRect.visible ? (
+            <span
+              className="o-tab-indicator"
+              data-instant={tabRect.instant ? "true" : "false"}
+              style={{
+                transform: `translateX(${tabRect.x}px)`,
+                width: `${tabRect.width}px`,
+              }}
+              aria-hidden="true"
+            />
+          ) : null}
           <button
             type="button"
             role="tab"
+            data-glide-key="workspace"
             aria-selected={tab === "workspace"}
             className={`settings-tab${tab === "workspace" ? " active" : ""}`}
-            onClick={() => setTab("workspace")}
+            onClick={() => selectTab("workspace")}
           >
             Workspace &amp; Delivery
           </button>
           <button
             type="button"
             role="tab"
+            data-glide-key="team"
             aria-selected={tab === "team"}
             className={`settings-tab${tab === "team" ? " active" : ""}`}
-            onClick={() => setTab("team")}
+            onClick={() => selectTab("team")}
           >
             Team &amp; Senders
           </button>
@@ -602,16 +634,20 @@ export function SettingsModal({
             <button
               type="button"
               role="tab"
+              data-glide-key="integrations"
               aria-selected={tab === "integrations"}
               className={`settings-tab${tab === "integrations" ? " active" : ""}`}
-              onClick={() => setTab("integrations")}
+              onClick={() => selectTab("integrations")}
             >
               Integrations
             </button>
           ) : null}
         </div>
 
-        <div className="settings-body">
+        <div
+          key={tab}
+          className={`settings-body ${tabDir === "right" ? "o-slide-right" : "o-slide-left"}`}
+        >
           {errorMsg ? (
             <div className="inline-alert" role="alert">
               {errorMsg}

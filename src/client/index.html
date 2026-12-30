@@ -1,10 +1,34 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark" data-sidebar="expanded" data-motion="full" data-motion-speed="1">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <title>Outliaz OS — Agency Outbound Workspace</title>
+    <script>
+      (() => {
+        const p = { theme: "dark", collapsed: false, motionSpeed: 1, reducedMotion: false };
+        try {
+          const s = JSON.parse(localStorage.getItem("outliaz-ui-v1") || "null");
+          if (s && typeof s === "object") {
+            p.theme = s.theme === "light" ? "light" : "dark";
+            p.collapsed = s.collapsed === true;
+            if (s.motionSpeed === 0.5 || s.motionSpeed === 1 || s.motionSpeed === 1.5) {
+              p.motionSpeed = s.motionSpeed;
+            }
+            p.reducedMotion = s.reducedMotion === true;
+          }
+        } catch {}
+        const h = document.documentElement;
+        h.dataset.theme = p.theme;
+        h.classList.toggle("dark", p.theme === "dark");
+        h.classList.toggle("light", p.theme === "light");
+        h.dataset.sidebar = p.collapsed ? "collapsed" : "expanded";
+        h.dataset.motion = p.reducedMotion ? "reduced" : "full";
+        h.dataset.motionSpeed = String(p.motionSpeed);
+        h.style.setProperty("--motion-scale", String(p.motionSpeed));
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

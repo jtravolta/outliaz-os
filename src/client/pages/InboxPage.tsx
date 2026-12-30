@@ -555,7 +555,7 @@ export function InboxPage({
             </span>
             {mb.visibility === "PRIVATE" ? (
               <span
-                style={{ color: "#fbbf24", display: "inline-flex" }}
+                style={{ color: "var(--warn)", display: "inline-flex" }}
                 title="Private mailbox"
               >
                 <LockIcon />

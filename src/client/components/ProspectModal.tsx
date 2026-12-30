@@ -33,6 +33,7 @@ import {
   type TaxonomyResponse,
   type WorkspaceMember,
 } from "../api/client";
+import { usePresence } from "../lib/motion";
 
 export interface ProspectModalProps {
   open: boolean;
@@ -119,7 +120,7 @@ function getStageDotColor(stage: PipelineStage): string {
   if (stage === "MEETING" || stage === "PROPOSAL") return "var(--info)";
   if (stage === "FOLLOW_UP") return "var(--warn)";
   if (stage === "DISQUALIFIED" || stage === "LOST") return "var(--danger)";
-  return "#8a8a97";
+  return "var(--text-muted)";
 }
 
 const SELECTABLE_OPPORTUNITIES: OpportunitySlug[] = OPPORTUNITIES.filter(
@@ -137,6 +138,7 @@ export function ProspectModal({
   onSaved,
   onToast,
 }: ProspectModalProps) {
+  const { mounted, phase } = usePresence(open, 220);
   const [draft, setDraft] = useState<DraftState>(() =>
     buildDraft(prospect, session.userId),
   );
@@ -255,7 +257,7 @@ export function ProspectModal({
     [currentStage, draft, prospect],
   );
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const canOverride = session.role === "OWNER" || session.role === "ADMIN";
   const isNew = !prospect;
@@ -480,6 +482,7 @@ export function ProspectModal({
   return (
     <div
       className="modal-backdrop"
+      data-state={phase}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -907,7 +910,10 @@ export function ProspectModal({
                 >
                   <div style={{ fontWeight: 600 }}>{errorMsg}</div>
                   {gateMissing.length > 0 ? (
-                    <ul className="gate-missing-list" style={{ color: "#fecaca" }}>
+                    <ul
+                      className="gate-missing-list"
+                      style={{ color: "var(--danger-text)" }}
+                    >
                       {gateMissing.map((item) => (
                         <li key={item}>{item}</li>
                       ))}

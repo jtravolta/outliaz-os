@@ -10,12 +10,15 @@ import "./styles/layout.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { AppearanceProvider } from "./lib/motion";
 
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
     <StrictMode>
-      <App />
+      <AppearanceProvider>
+        <App />
+      </AppearanceProvider>
     </StrictMode>,
   );
 }

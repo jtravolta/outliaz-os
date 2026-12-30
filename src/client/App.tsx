@@ -16,6 +16,11 @@ import {
 import { CommandPalette } from "./components/CommandPalette";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopNav, type PrimaryTab } from "./components/TopNav";
+import {
+  getMotionScale,
+  isReducedMotionActive,
+  useAppearance,
+} from "./lib/motion";
 import { InboxPage } from "./pages/InboxPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ProspectsPage } from "./pages/ProspectsPage";
@@ -23,7 +28,15 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { SequencesPage } from "./pages/SequencesPage";
 import { SourcingPage } from "./pages/SourcingPage";
 
+interface ToastEntry {
+  id: number;
+  message: string;
+  closing: boolean;
+}
+
 export function App() {
+  const { replayTick } = useAppearance();
+
   const [authChecked, setAuthChecked] = useState(false);
   const [session, setSession] = useState<SessionContext | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(null);
@@ -39,17 +52,57 @@ export function App() {
   const [togglingSending, setTogglingSending] = useState(false);
   const [createModalSignal, setCreateModalSignal] = useState(0);
 
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
+  const [toasts, setToasts] = useState<ToastEntry[]>([]);
+  const toastSeqRef = useRef(0);
+  const toastTimersRef = useRef<Map<number, number>>(new Map());
 
-  const showToast = useCallback((message: string) => {
-    setToastMsg(message);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
+  const dismissToast = useCallback((id: number) => {
+    const existing = toastTimersRef.current.get(id);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      toastTimersRef.current.delete(id);
     }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastMsg(null);
-    }, 2800);
+
+    setToasts((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, closing: true } : item)),
+    );
+
+    const exitDelay = isReducedMotionActive()
+      ? 0
+      : Math.round(210 / getMotionScale());
+
+    if (exitDelay <= 0) {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+      return;
+    }
+
+    const removeTimer = window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+      toastTimersRef.current.delete(id);
+    }, exitDelay);
+    toastTimersRef.current.set(id, removeTimer);
+  }, []);
+
+  const showToast = useCallback(
+    (message: string) => {
+      const id = ++toastSeqRef.current;
+      setToasts((prev) => [...prev.slice(-2), { id, message, closing: false }]);
+      const autoTimer = window.setTimeout(() => {
+        dismissToast(id);
+      }, 3400);
+      toastTimersRef.current.set(id, autoTimer);
+    },
+    [dismissToast],
+  );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
   }, []);
 
   const refreshSequences = useCallback(async () => {
@@ -186,7 +239,7 @@ export function App() {
             fontSize: "14px",
           }}
         >
-          <span className="wordmark-dot" aria-hidden="true" />
+          <span className="wordmark-dot status-dot is-live" aria-hidden="true" />
           Loading workspace…
         </div>
       </main>
@@ -215,43 +268,50 @@ export function App() {
         onSwitchWorkspace={handleSwitchWorkspace}
         onOpenCommandPalette={() => setCmdOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
-      />
-
-      <main className={activeTab === "inbox" ? "canvas canvas-wide" : "canvas"}>
-        {activeTab === "prospects" ? (
-          <ProspectsPage
-            session={session}
-            members={members}
-            taxonomy={taxonomy}
-            sequences={sequences}
-            unreadCount={unreadCount}
-            createModalSignal={createModalSignal}
-            onNavigateSourcing={() => setActiveTab("sourcing")}
-            onToast={showToast}
-          />
-        ) : activeTab === "inbox" ? (
-          <InboxPage
-            session={session}
-            members={members}
-            onUnreadCountChange={setUnreadCount}
-            onToast={showToast}
-          />
-        ) : activeTab === "sequences" ? (
-          <SequencesPage
-            session={session}
-            onSequencesChanged={() => void refreshSequences()}
-            onToast={showToast}
-          />
-        ) : activeTab === "sourcing" ? (
-          <SourcingPage
-            workspaceId={workspace.id}
-            onImportCompleted={() => void refreshUnread()}
-            onToast={showToast}
-          />
-        ) : (
-          <ReportsPage onToast={showToast} />
-        )}
-      </main>
+      >
+        <main
+          key={`${activeTab}-${replayTick}`}
+          className={
+            activeTab === "inbox"
+              ? "canvas canvas-wide o-page-enter"
+              : "canvas o-page-enter"
+          }
+        >
+          {activeTab === "prospects" ? (
+            <ProspectsPage
+              session={session}
+              members={members}
+              taxonomy={taxonomy}
+              sequences={sequences}
+              unreadCount={unreadCount}
+              createModalSignal={createModalSignal}
+              onNavigateSourcing={() => setActiveTab("sourcing")}
+              onToast={showToast}
+            />
+          ) : activeTab === "inbox" ? (
+            <InboxPage
+              session={session}
+              members={members}
+              onUnreadCountChange={setUnreadCount}
+              onToast={showToast}
+            />
+          ) : activeTab === "sequences" ? (
+            <SequencesPage
+              session={session}
+              onSequencesChanged={() => void refreshSequences()}
+              onToast={showToast}
+            />
+          ) : activeTab === "sourcing" ? (
+            <SourcingPage
+              workspaceId={workspace.id}
+              onImportCompleted={() => void refreshUnread()}
+              onToast={showToast}
+            />
+          ) : (
+            <ReportsPage onToast={showToast} />
+          )}
+        </main>
+      </TopNav>
 
       <CommandPalette
         open={cmdOpen}
@@ -277,9 +337,31 @@ export function App() {
         onToast={showToast}
       />
 
-      {toastMsg ? (
-        <div className="toast" role="status" aria-live="polite">
-          {toastMsg}
+      {toasts.length > 0 ? (
+        <div className="o-toast-stack" role="status" aria-live="polite">
+          {toasts.map((item) => (
+            <div
+              key={item.id}
+              className="toast"
+              data-state={item.closing ? "closing" : "open"}
+            >
+              <span>{item.message}</span>
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                onClick={() => dismissToast(item.id)}
+                style={{
+                  color: "var(--text-muted)",
+                  padding: "2px 4px",
+                  lineHeight: 1,
+                  flexShrink: 0,
+                }}
+              >
+                ✕
+              </button>
+              <span className="toast-bar" aria-hidden="true" />
+            </div>
+          ))}
         </div>
       ) : null}
     </>
