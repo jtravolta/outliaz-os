@@ -12,6 +12,7 @@ import {
   workspaces,
 } from "../../db/schema";
 import {
+  type InvitationStatus,
   inviteCreateSchema,
   workspaceRoleSchema,
   workspaceSettingsUpdateSchema,
@@ -38,6 +39,43 @@ import {
 } from "../middleware/session";
 
 const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+
+function deriveInvitationStatus(
+  inv: {
+    acceptedAt: string | null;
+    revokedAt: string | null;
+    expiresAt: string;
+  },
+  nowIso: string,
+): InvitationStatus {
+  if (inv.acceptedAt) return "ACCEPTED";
+  if (inv.revokedAt) return "REVOKED";
+  if (inv.expiresAt <= nowIso) return "EXPIRED";
+  return "PENDING";
+}
+
+function isUniqueConstraintError(err: unknown): boolean {
+  let cur: unknown = err;
+  for (let depth = 0; depth <= 5 && cur != null; depth++) {
+    const msg =
+      cur instanceof Error
+        ? cur.message
+        : typeof cur === "object" &&
+            "message" in cur &&
+            typeof (cur as { message?: unknown }).message === "string"
+          ? (cur as { message: string }).message
+          : String(cur);
+    if (msg.includes("UNIQUE constraint failed")) {
+      return true;
+    }
+    if (typeof cur === "object" && "cause" in cur) {
+      cur = (cur as { cause?: unknown }).cause;
+    } else {
+      break;
+    }
+  }
+  return false;
+}
 
 const optionalDomainField = z
   .string()
@@ -113,28 +151,31 @@ workspaceRoutes.get("/", async (c) => {
     .innerJoin(users, eq(workspaceMembers.userId, users.id))
     .where(eq(workspaceMembers.workspaceId, session.workspaceId));
 
-  const pendingInvitations = await db
+  const invitationRows = await db
     .select({
       id: invitations.id,
       email: invitations.email,
       role: invitations.role,
       expiresAt: invitations.expiresAt,
+      acceptedAt: invitations.acceptedAt,
+      revokedAt: invitations.revokedAt,
       createdAt: invitations.createdAt,
     })
     .from(invitations)
-    .where(
-      and(
-        eq(invitations.workspaceId, session.workspaceId),
-        isNull(invitations.acceptedAt),
-        gt(invitations.expiresAt, nowIso),
-      ),
-    );
+    .where(eq(invitations.workspaceId, session.workspaceId))
+    .orderBy(desc(invitations.createdAt), desc(invitations.id))
+    .limit(100);
+
+  const workspaceInvitations = invitationRows.map((row) => ({
+    ...row,
+    status: deriveInvitationStatus(row, nowIso),
+  }));
 
   return c.json(
     {
       workspace,
       members,
-      invitations: pendingInvitations,
+      invitations: workspaceInvitations,
     },
     200,
   );
@@ -247,31 +288,73 @@ workspaceRoutes.post(
       }
     }
 
-    const id = `inv_${randomHex(12)}`;
-    const token = `invtok_${randomHex(24)}`;
-    const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
+    const nowIso = new Date().toISOString();
 
-    // Remove older unaccepted invitations for the same email in this workspace
-    // so resending or re-inviting never stacks duplicate pending rows.
-    await db
-      .delete(invitations)
+    // Check for an existing open (unaccepted, unrevoked) invitation for this workspace + email
+    const [existingOpen] = await db
+      .select({
+        id: invitations.id,
+        expiresAt: invitations.expiresAt,
+      })
+      .from(invitations)
       .where(
         and(
           eq(invitations.workspaceId, session.workspaceId),
           eq(invitations.email, email),
           isNull(invitations.acceptedAt),
+          isNull(invitations.revokedAt),
         ),
       );
 
-    await db.insert(invitations).values({
-      id,
-      workspaceId: session.workspaceId,
-      email,
-      role: parsed.data.role,
-      token,
-      invitedByUserId: session.userId,
-      expiresAt,
-    });
+    if (existingOpen) {
+      if (existingOpen.expiresAt > nowIso) {
+        return c.json(
+          {
+            error:
+              "An invitation is already pending for this email. Revoke it first to send a new one.",
+          },
+          409,
+        );
+      }
+
+      // Expired open row: delete it cleanly before inserting the fresh row so it
+      // never collides with invitations_ws_email_open_uidx.
+      await db
+        .delete(invitations)
+        .where(
+          and(
+            eq(invitations.id, existingOpen.id),
+            eq(invitations.workspaceId, session.workspaceId),
+          ),
+        );
+    }
+
+    const id = `inv_${randomHex(12)}`;
+    const token = `invtok_${randomHex(24)}`;
+    const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
+
+    try {
+      await db.insert(invitations).values({
+        id,
+        workspaceId: session.workspaceId,
+        email,
+        role: parsed.data.role,
+        token,
+        invitedByUserId: session.userId,
+        expiresAt,
+      });
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        return c.json(
+          {
+            error:
+              "An invitation is already pending for this email. Revoke it first to send a new one.",
+          },
+          409,
+        );
+      }
+      throw err;
+    }
 
     const [created] = await db
       .select({
@@ -281,6 +364,8 @@ workspaceRoutes.post(
         role: invitations.role,
         token: invitations.token,
         expiresAt: invitations.expiresAt,
+        acceptedAt: invitations.acceptedAt,
+        revokedAt: invitations.revokedAt,
         createdAt: invitations.createdAt,
       })
       .from(invitations)
@@ -303,7 +388,12 @@ workspaceRoutes.post(
 
     return c.json(
       {
-        invitation: created,
+        invitation: created
+          ? {
+              ...created,
+              status: deriveInvitationStatus(created, nowIso),
+            }
+          : null,
         emailSent: delivery.emailSent,
         emailError: delivery.emailError ?? null,
         ...(delivery.devToken ? { devToken: delivery.devToken } : {}),
@@ -329,6 +419,7 @@ workspaceRoutes.post(
           eq(invitations.id, invitationId),
           eq(invitations.workspaceId, session.workspaceId),
           isNull(invitations.acceptedAt),
+          isNull(invitations.revokedAt),
         ),
       );
 
@@ -340,7 +431,14 @@ workspaceRoutes.post(
     await db
       .update(invitations)
       .set({ expiresAt: newExpiresAt })
-      .where(eq(invitations.id, existing.id));
+      .where(
+        and(
+          eq(invitations.id, existing.id),
+          eq(invitations.workspaceId, session.workspaceId),
+          isNull(invitations.acceptedAt),
+          isNull(invitations.revokedAt),
+        ),
+      );
 
     const [ws] = await db
       .select({ name: workspaces.name })
@@ -364,11 +462,129 @@ workspaceRoutes.post(
           email: existing.email,
           role: existing.role,
           expiresAt: newExpiresAt,
+          acceptedAt: null,
+          revokedAt: null,
           createdAt: existing.createdAt,
+          status: "PENDING" as const,
         },
         emailSent: delivery.emailSent,
         emailError: delivery.emailError ?? null,
         ...(delivery.devToken ? { devToken: delivery.devToken } : {}),
+      },
+      200,
+    );
+  },
+);
+
+workspaceRoutes.post(
+  "/invitations/:invitationId/revoke",
+  requireRole("OWNER", "ADMIN"),
+  async (c) => {
+    const invitationId = c.req.param("invitationId");
+    const session = c.get("session");
+    const db = createDb(c.env.DB);
+
+    const [existing] = await db
+      .select({
+        id: invitations.id,
+        email: invitations.email,
+        role: invitations.role,
+        expiresAt: invitations.expiresAt,
+        acceptedAt: invitations.acceptedAt,
+        revokedAt: invitations.revokedAt,
+        createdAt: invitations.createdAt,
+      })
+      .from(invitations)
+      .where(
+        and(
+          eq(invitations.id, invitationId),
+          eq(invitations.workspaceId, session.workspaceId),
+        ),
+      );
+
+    if (!existing) {
+      return c.json({ error: "Invitation not found" }, 404);
+    }
+
+    const nowIso = new Date().toISOString();
+    const currentStatus = deriveInvitationStatus(existing, nowIso);
+
+    if (currentStatus === "ACCEPTED") {
+      return c.json(
+        {
+          error:
+            "Accepted invitations cannot be revoked. Disable the member instead.",
+        },
+        409,
+      );
+    }
+
+    if (currentStatus === "EXPIRED") {
+      return c.json({ error: "Invitation has already expired." }, 409);
+    }
+
+    if (currentStatus === "REVOKED") {
+      return c.json(
+        {
+          invitation: {
+            ...existing,
+            status: "REVOKED" as const,
+          },
+        },
+        200,
+      );
+    }
+
+    await db
+      .update(invitations)
+      .set({ revokedAt: nowIso })
+      .where(
+        and(
+          eq(invitations.id, invitationId),
+          eq(invitations.workspaceId, session.workspaceId),
+          isNull(invitations.acceptedAt),
+          isNull(invitations.revokedAt),
+        ),
+      );
+
+    const [updated] = await db
+      .select({
+        id: invitations.id,
+        email: invitations.email,
+        role: invitations.role,
+        expiresAt: invitations.expiresAt,
+        acceptedAt: invitations.acceptedAt,
+        revokedAt: invitations.revokedAt,
+        createdAt: invitations.createdAt,
+      })
+      .from(invitations)
+      .where(
+        and(
+          eq(invitations.id, invitationId),
+          eq(invitations.workspaceId, session.workspaceId),
+        ),
+      );
+
+    if (!updated) {
+      return c.json({ error: "Invitation not found" }, 404);
+    }
+
+    if (updated.acceptedAt) {
+      return c.json(
+        {
+          error:
+            "Accepted invitations cannot be revoked. Disable the member instead.",
+        },
+        409,
+      );
+    }
+
+    return c.json(
+      {
+        invitation: {
+          ...updated,
+          status: deriveInvitationStatus(updated, nowIso),
+        },
       },
       200,
     );
@@ -390,15 +606,21 @@ workspaceRoutes.delete(
         and(
           eq(invitations.id, invitationId),
           eq(invitations.workspaceId, session.workspaceId),
-          isNull(invitations.acceptedAt),
         ),
       );
 
     if (!existing) {
-      return c.json({ error: "Pending invitation not found" }, 404);
+      return c.json({ error: "Invitation not found" }, 404);
     }
 
-    await db.delete(invitations).where(eq(invitations.id, existing.id));
+    await db
+      .delete(invitations)
+      .where(
+        and(
+          eq(invitations.id, invitationId),
+          eq(invitations.workspaceId, session.workspaceId),
+        ),
+      );
     return c.json({ ok: true, id: existing.id }, 200);
   },
 );

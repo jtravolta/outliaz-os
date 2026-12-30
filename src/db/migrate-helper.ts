@@ -2,6 +2,7 @@ import initialMigrationSql from "./migrations/0001_initial.sql?raw";
 import inboxMigrationSql from "./migrations/0002_inbox_threads_messages.sql?raw";
 import objectBlobsMigrationSql from "./migrations/0003_object_blobs_fallback.sql?raw";
 import mailboxesMigrationSql from "./migrations/0004_mailboxes_and_domains.sql?raw";
+import invitationRevocationMigrationSql from "./migrations/0005_invitation_revocation_and_dedupe.sql?raw";
 
 function splitSqlStatements(sqlText: string): string[] {
   const withoutComments = sqlText
@@ -52,6 +53,20 @@ export async function applyMigrations(d1: D1Database): Promise<void> {
     const mailboxStmts = splitSqlStatements(mailboxesMigrationSql);
     if (mailboxStmts.length > 0) {
       await d1.batch(mailboxStmts.map((stmt) => d1.prepare(stmt)));
+    }
+  }
+
+  const invCols = await d1
+    .prepare("PRAGMA table_info(invitations)")
+    .all<{ name: string }>();
+  const invColNames = new Set(
+    (invCols.results ?? []).map((col) => col.name),
+  );
+
+  if (!invColNames.has("revoked_at")) {
+    const invStmts = splitSqlStatements(invitationRevocationMigrationSql);
+    if (invStmts.length > 0) {
+      await d1.batch(invStmts.map((stmt) => d1.prepare(stmt)));
     }
   }
 }

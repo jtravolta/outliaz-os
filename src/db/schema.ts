@@ -196,12 +196,16 @@ export const invitations = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     expiresAt: text("expires_at").notNull(),
     acceptedAt: text("accepted_at"),
+    revokedAt: text("revoked_at"),
     createdAt: text("created_at")
       .notNull()
       .default(sql`(CURRENT_TIMESTAMP)`),
   },
   (table) => [
     index("invitations_ws_email_idx").on(table.workspaceId, table.email),
+    uniqueIndex("invitations_ws_email_open_uidx")
+      .on(table.workspaceId, table.email)
+      .where(sql`${table.acceptedAt} IS NULL AND ${table.revokedAt} IS NULL`),
   ],
 );
 

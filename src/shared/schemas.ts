@@ -223,3 +223,12 @@ export const inviteCreateSchema = z.object({
 });
 
 export type InviteCreateInput = z.infer<typeof inviteCreateSchema>;
+
+export const invitationStatusSchema = z.enum([
+  "PENDING",
+  "ACCEPTED",
+  "REVOKED",
+  "EXPIRED",
+]);
+
+export type InvitationStatus = z.infer<typeof invitationStatusSchema>;
