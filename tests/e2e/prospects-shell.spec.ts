@@ -1,8 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-test.describe("Outliaz OS pure-dark shell & prospects workbench", () => {
-  test("bootstrap login, 5-tab top nav, prospect gates, persistence, responsive & axe checks", async ({
+test.describe("Outliaz OS fluid shell & prospects workbench", () => {
+  test("bootstrap login, collapsible sidebar, motion/theme controls, prospect gates, persistence, responsive & axe checks", async ({
     page,
   }) => {
     const uniqueSuffix = Date.now().toString(36);
@@ -31,8 +31,8 @@ test.describe("Outliaz OS pure-dark shell & prospects workbench", () => {
 
     await expect(prospectsHeading).toBeVisible();
 
-    // 2. Verify top bar: wordmark, 5 tabs, delivery status toggle, and NO left <aside> sidebar
-    await expect(page.locator("aside")).toHaveCount(0);
+    // 2. Verify collapsible sidebar, top bar wordmark, 5 nav tabs, delivery status, motion menu & Light/Dark switch
+    await expect(page.locator("aside.o-sidebar")).toBeVisible();
     await expect(page.locator("header.topnav")).toContainText("outliaz");
 
     for (const tabName of [
@@ -49,6 +49,22 @@ test.describe("Outliaz OS pure-dark shell & prospects workbench", () => {
         ),
       ).toBeVisible();
     }
+
+    // Verify sidebar collapse toggle, icon motion settings popover, and Light/Dark switch
+    await page.locator("#sidebarToggleBtn").click();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-sidebar",
+      "collapsed",
+    );
+    await page.locator("#sidebarToggleBtn").click();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-sidebar",
+      "expanded",
+    );
+
+    await page.locator("#motionMenuTrigger").click();
+    await expect(page.locator("#motionSettingsPopover")).toBeVisible();
+    await page.keyboard.press("Escape");
 
     await expect(page.locator("#deliveryToggle")).toBeVisible();
     await expect(page.locator("#deliveryToggle")).toContainText(
@@ -67,7 +83,7 @@ test.describe("Outliaz OS pure-dark shell & prospects workbench", () => {
       expect(mainBodyText).not.toContain(forbidden);
     }
 
-    // 4. Accessibility scan (critical/serious) on Prospects workbench at 1440px
+    // 4. Accessibility scan (critical/serious) on Prospects workbench at 1440px in Dark & Light modes
     const axeWorkbench = await new AxeBuilder({ page }).analyze();
     const seriousWorkbench = axeWorkbench.violations.filter(
       (v) => v.impact === "critical" || v.impact === "serious",
@@ -75,6 +91,16 @@ test.describe("Outliaz OS pure-dark shell & prospects workbench", () => {
     expect(seriousWorkbench, JSON.stringify(seriousWorkbench, null, 2)).toEqual(
       [],
     );
+
+    await page.locator("#themeModeSwitch").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    const axeLight = await new AxeBuilder({ page }).analyze();
+    const seriousLight = axeLight.violations.filter(
+      (v) => v.impact === "critical" || v.impact === "serious",
+    );
+    expect(seriousLight, JSON.stringify(seriousLight, null, 2)).toEqual([]);
+    await page.locator("#themeModeSwitch").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
     // Zero horizontal overflow at 1440px
     const overflow1440 = await page.evaluate(

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, authApi } from "../api/client";
+import { MotionToggleMenu, ThemeModeSwitch } from "../components/MotionControls";
 
 export interface LoginPageProps {
   onAuthenticated: () => Promise<void> | void;
@@ -84,10 +85,13 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
 
   return (
     <main className="login-shell">
+      <div className="login-floating-controls">
+        <MotionToggleMenu />
+        <ThemeModeSwitch />
+      </div>
       <div className="login-card">
         <div>
-          <span className="wordmark" style={{ fontSize: "20px" }}>
-            <span className="wordmark-dot" aria-hidden="true" />
+          <span className="wordmark" style={{ fontSize: "26px" }}>
             outliaz
           </span>
           <h1

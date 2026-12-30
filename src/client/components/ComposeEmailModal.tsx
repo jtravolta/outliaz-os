@@ -5,6 +5,7 @@ import {
   type InboxThread,
   type MailboxRecord,
 } from "../api/client";
+import { usePresence } from "../lib/motion";
 
 export interface ComposeEmailModalProps {
   open: boolean;
@@ -23,6 +24,7 @@ export function ComposeEmailModal({
   onSent,
   onToast,
 }: ComposeEmailModalProps) {
+  const { mounted, phase } = usePresence(open, 220);
   const [mailboxId, setMailboxId] = useState("");
   const [toEmail, setToEmail] = useState("");
   const [contactName, setContactName] = useState("");
@@ -66,7 +68,7 @@ export function ComposeEmailModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const chosen = sendableMailboxes.find((m) => m.id === mailboxId) ?? null;
   const canSendNow = Boolean(
@@ -102,6 +104,7 @@ export function ComposeEmailModal({
   return (
     <div
       className="modal-backdrop"
+      data-state={phase}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -138,7 +141,7 @@ export function ComposeEmailModal({
           </div>
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
+            className="close-btn"
             onClick={onClose}
             aria-label="Close compose"
           >
