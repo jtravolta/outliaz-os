@@ -4,6 +4,7 @@ import {
   workspaceApi,
   type CredentialKind,
   type IntegrationCheckResult,
+  type InvitationStatus,
   type MaskedCredential,
   type SessionContext,
   type WorkspaceInvitation,
@@ -12,6 +13,50 @@ import {
   type WorkspaceSummary,
 } from "../api/client";
 import { useGlideIndicator, usePresence } from "../lib/motion";
+
+function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(iso)
+    ? `${iso.replace(" ", "T")}Z`
+    : iso;
+  const ms = Date.parse(normalized);
+  if (Number.isNaN(ms)) return "";
+  return new Date(ms).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+const INVITATION_STATUS_META: Record<
+  InvitationStatus,
+  { label: string; dot: string }
+> = {
+  PENDING: { label: "Pending", dot: "var(--warn)" },
+  ACCEPTED: { label: "Accepted", dot: "var(--ok)" },
+  REVOKED: { label: "Revoked", dot: "var(--danger)" },
+  EXPIRED: { label: "Expired", dot: "var(--text-muted)" },
+};
+
+function formatInvitationDateLine(inv: WorkspaceInvitation): string {
+  const invited = formatShortDate(inv.createdAt);
+  const parts: string[] = [];
+  if (invited) parts.push(`Invited ${invited}`);
+  if (inv.status === "ACCEPTED") {
+    const accepted = formatShortDate(inv.acceptedAt);
+    if (accepted) parts.push(`Accepted ${accepted}`);
+  } else if (inv.status === "REVOKED") {
+    const revoked = formatShortDate(inv.revokedAt);
+    if (revoked) parts.push(`Revoked ${revoked}`);
+  } else if (inv.status === "EXPIRED") {
+    const expired = formatShortDate(inv.expiresAt);
+    if (expired) parts.push(`Expired ${expired}`);
+  } else {
+    const expires = formatShortDate(inv.expiresAt);
+    if (expires) parts.push(`Expires ${expires}`);
+  }
+  return parts.join(" · ");
+}
 
 export interface SettingsModalProps {
   open: boolean;
@@ -272,7 +317,11 @@ export function SettingsModal({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"MEMBER" | "ADMIN">("MEMBER");
   const [inviting, setInviting] = useState(false);
-  const [inviteActionId, setInviteActionId] = useState<string | null>(null);
+  const [busyInvite, setBusyInvite] = useState<{
+    id: string;
+    action: "resend" | "revoke" | "delete";
+  } | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
   // Integrations / Credentials state (OWNER only)
   const [credentials, setCredentials] = useState<
@@ -417,18 +466,19 @@ export function SettingsModal({
         role: inviteRole,
       });
       setInviteEmail("");
+      setInviteError(null);
       await onWorkspaceUpdated();
       if (res.emailSent) {
         onToast(`Invitation email sent to ${res.invitation.email}`);
       } else {
-        setErrorMsg(
+        setInviteError(
           res.emailError ||
             "Invitation saved, but the invite email could not be sent.",
         );
         onToast("Invitation saved — email delivery failed");
       }
     } catch (err) {
-      setErrorMsg(
+      setInviteError(
         err instanceof ApiError ? err.message : "Unable to invite member.",
       );
     } finally {
@@ -437,44 +487,65 @@ export function SettingsModal({
   }
 
   async function handleResendInvite(inv: WorkspaceInvitation) {
-    setInviteActionId(inv.id);
-    setErrorMsg(null);
+    if (busyInvite) return;
+    setBusyInvite({ id: inv.id, action: "resend" });
+    setInviteError(null);
     try {
       const res = await workspaceApi.resendInvite(inv.id);
       await onWorkspaceUpdated();
       if (res.emailSent) {
         onToast(`Invitation resent to ${inv.email}`);
       } else {
-        setErrorMsg(
+        setInviteError(
           res.emailError || `Could not resend invitation email to ${inv.email}.`,
         );
       }
     } catch (err) {
-      setErrorMsg(
+      setInviteError(
         err instanceof ApiError
           ? err.message
           : "Unable to resend invitation.",
       );
     } finally {
-      setInviteActionId(null);
+      setBusyInvite(null);
     }
   }
 
   async function handleRevokeInvite(inv: WorkspaceInvitation) {
-    setInviteActionId(inv.id);
-    setErrorMsg(null);
+    if (busyInvite) return;
+    setBusyInvite({ id: inv.id, action: "revoke" });
+    setInviteError(null);
     try {
       await workspaceApi.revokeInvite(inv.id);
       await onWorkspaceUpdated();
       onToast(`Revoked invitation for ${inv.email}`);
     } catch (err) {
-      setErrorMsg(
+      setInviteError(
         err instanceof ApiError
           ? err.message
           : "Unable to revoke invitation.",
       );
     } finally {
-      setInviteActionId(null);
+      setBusyInvite(null);
+    }
+  }
+
+  async function handleDeleteInvite(inv: WorkspaceInvitation) {
+    if (busyInvite) return;
+    setBusyInvite({ id: inv.id, action: "delete" });
+    setInviteError(null);
+    try {
+      await workspaceApi.deleteInvite(inv.id);
+      await onWorkspaceUpdated();
+      onToast(`Deleted invitation for ${inv.email}`);
+    } catch (err) {
+      setInviteError(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to delete invitation.",
+      );
+    } finally {
+      setBusyInvite(null);
     }
   }
 
@@ -1033,9 +1104,27 @@ export function SettingsModal({
                     gap: "12px",
                   }}
                 >
-                  <div style={{ fontSize: "14px", fontWeight: 600 }}>
-                    Invite a team member
+                  <div>
+                    <div style={{ fontSize: "14px", fontWeight: 600 }}>
+                      Invite a team member
+                    </div>
+                    <p
+                      style={{
+                        margin: "4px 0 0",
+                        fontSize: "12.5px",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      We&apos;ll email an invitation link, and they can sign in
+                      with Google or an email sign-in link using that address.
+                      Revoking an invite immediately blocks sign-in.
+                    </p>
                   </div>
+                  {inviteError ? (
+                    <div className="inline-alert" role="alert">
+                      {inviteError}
+                    </div>
+                  ) : null}
                   <div className="field-grid-2">
                     <div>
                       <label htmlFor="invite-email" className="field-sublabel">
@@ -1048,6 +1137,7 @@ export function SettingsModal({
                         placeholder="colleague@agency.com"
                         value={inviteEmail}
                         onChange={(e) => setInviteEmail(e.target.value)}
+                        disabled={inviting}
                         required
                       />
                     </div>
@@ -1063,6 +1153,7 @@ export function SettingsModal({
                         onChange={(e) =>
                           setInviteRole(e.target.value as "MEMBER" | "ADMIN")
                         }
+                        disabled={inviting}
                       >
                         <option value="MEMBER">Member</option>
                         <option value="ADMIN">Admin</option>
@@ -1090,23 +1181,71 @@ export function SettingsModal({
                       marginBottom: "8px",
                     }}
                   >
-                    Pending invitations
+                    Invitations ({invitations.length})
                   </div>
+                  {!canEditWorkspace && inviteError ? (
+                    <div
+                      className="inline-alert"
+                      role="alert"
+                      style={{ marginBottom: "8px" }}
+                    >
+                      {inviteError}
+                    </div>
+                  ) : null}
                   {invitations.map((inv) => {
-                    const busy = inviteActionId === inv.id;
+                    const statusInfo = INVITATION_STATUS_META[inv.status];
+                    const dateLine = formatInvitationDateLine(inv);
+                    const isAnyBusy = busyInvite !== null;
+                    const isResendingThis =
+                      busyInvite?.id === inv.id &&
+                      busyInvite.action === "resend";
+                    const isRevokingThis =
+                      busyInvite?.id === inv.id &&
+                      busyInvite.action === "revoke";
+                    const isDeletingThis =
+                      busyInvite?.id === inv.id &&
+                      busyInvite.action === "delete";
                     return (
-                      <div key={inv.id} className="gate-item">
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 500 }}>{inv.email}</div>
+                      <div
+                        key={inv.id}
+                        className="gate-item"
+                        style={{ alignItems: "center" }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
                           <div
                             style={{
-                              fontSize: "11.5px",
-                              color: "var(--text-muted)",
-                              marginTop: "2px",
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "8px",
+                              minWidth: 0,
                             }}
                           >
-                            Role: {inv.role}
+                            <span
+                              style={{
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                                fontWeight: 500,
+                              }}
+                              title={inv.email}
+                            >
+                              {inv.email}
+                            </span>
+                            <span className="cred-provider-pill">
+                              {inv.role}
+                            </span>
                           </div>
+                          {dateLine ? (
+                            <div
+                              style={{
+                                fontSize: "12px",
+                                color: "var(--text-muted)",
+                                marginTop: "2px",
+                              }}
+                            >
+                              {dateLine}
+                            </div>
+                          ) : null}
                         </div>
                         <div
                           style={{
@@ -1116,24 +1255,44 @@ export function SettingsModal({
                             flexShrink: 0,
                           }}
                         >
-                          <span className="stage-badge">{inv.role}</span>
+                          <span className="stage-badge">
+                            <span
+                              className="status-dot"
+                              style={{ background: statusInfo.dot }}
+                              aria-hidden="true"
+                            />
+                            {statusInfo.label}
+                          </span>
                           {canEditWorkspace ? (
                             <>
+                              {inv.status === "PENDING" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    disabled={isAnyBusy}
+                                    onClick={() => void handleResendInvite(inv)}
+                                  >
+                                    {isResendingThis ? "Sending…" : "Resend"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-sm"
+                                    disabled={isAnyBusy}
+                                    onClick={() => void handleRevokeInvite(inv)}
+                                  >
+                                    {isRevokingThis ? "Revoking…" : "Revoke"}
+                                  </button>
+                                </>
+                              ) : null}
                               <button
                                 type="button"
-                                className="btn btn-secondary btn-sm"
-                                disabled={busy}
-                                onClick={() => void handleResendInvite(inv)}
+                                className="btn btn-ghost btn-sm"
+                                title="Remove from list"
+                                disabled={isAnyBusy}
+                                onClick={() => void handleDeleteInvite(inv)}
                               >
-                                {busy ? "Working…" : "Resend"}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-danger btn-sm"
-                                disabled={busy}
-                                onClick={() => void handleRevokeInvite(inv)}
-                              >
-                                Revoke
+                                {isDeletingThis ? "Deleting…" : "Delete"}
                               </button>
                             </>
                           ) : null}

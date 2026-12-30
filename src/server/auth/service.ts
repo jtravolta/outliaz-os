@@ -91,6 +91,7 @@ export async function checkAccessGate(
       and(
         eq(invitations.email, email),
         isNull(invitations.acceptedAt),
+        isNull(invitations.revokedAt),
         gt(invitations.expiresAt, nowIso),
       ),
     );

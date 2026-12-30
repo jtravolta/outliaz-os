@@ -58,12 +58,17 @@ export interface WorkspaceMember {
   createdAt: string;
 }
 
+export type InvitationStatus = "PENDING" | "ACCEPTED" | "REVOKED" | "EXPIRED";
+
 export interface WorkspaceInvitation {
   id: string;
   email: string;
   role: WorkspaceRole;
   expiresAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
   createdAt: string;
+  status: InvitationStatus;
 }
 
 export interface WorkspaceResponse {
@@ -614,6 +619,13 @@ export const workspaceApi = {
       method: "POST",
     }),
   revokeInvite: (invitationId: string) =>
+    apiRequest<{ invitation: WorkspaceInvitation }>(
+      `/api/workspace/invitations/${invitationId}/revoke`,
+      {
+        method: "POST",
+      },
+    ),
+  deleteInvite: (invitationId: string) =>
     apiRequest<{ ok: true; id: string }>(
       `/api/workspace/invitations/${invitationId}`,
       {

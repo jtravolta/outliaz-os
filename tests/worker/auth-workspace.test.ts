@@ -395,11 +395,12 @@ describe("Multi-workspace auth, RBAC, and encrypted credential vault", () => {
     const wsJson = (await wsRes.json()) as {
       workspace: { id: string };
       members: Array<{ id: string; role: string; email: string }>;
-      invitations: unknown[];
+      invitations: Array<{ status: string; email: string }>;
     };
     expect(wsJson.workspace.id).toBe(workspaceId);
     expect(wsJson.members).toHaveLength(2);
-    expect(wsJson.invitations).toHaveLength(0);
+    expect(wsJson.invitations).toHaveLength(1);
+    expect(wsJson.invitations[0].status).toBe("ACCEPTED");
 
     const ownerMember = wsJson.members.find((m) => m.role === "OWNER")!;
     const adminMember = wsJson.members.find((m) => m.role === "ADMIN")!;
@@ -752,8 +753,8 @@ describe("Multi-workspace auth, RBAC, and encrypted credential vault", () => {
       expect(emailPayload.html).toContain("Accept invitation");
       expect(emailPayload.html).toContain("/auth/verify?token=");
 
-      // 3. Re-inviting same email deduplicates previous pending row
-      const inv2Res = await app.fetch(
+      // 3. Re-inviting same email while PENDING returns 409 Conflict
+      const dupRes = await app.fetch(
         new Request(
           "https://outliaz-os.oshomapraiz.workers.dev/api/workspace/invitations",
           {
@@ -770,12 +771,7 @@ describe("Multi-workspace auth, RBAC, and encrypted credential vault", () => {
         ),
         liveEnv,
       );
-      expect(inv2Res.status).toBe(201);
-      const inv2Json = (await inv2Res.json()) as {
-        invitation: { id: string };
-        emailSent: boolean;
-      };
-      expect(inv2Json.emailSent).toBe(true);
+      expect(dupRes.status).toBe(409);
 
       const wsRes = await app.fetch(
         new Request("http://localhost/api/workspace", {
@@ -784,18 +780,24 @@ describe("Multi-workspace auth, RBAC, and encrypted credential vault", () => {
         liveEnv,
       );
       const wsJson = (await wsRes.json()) as {
-        invitations: Array<{ id: string; email: string; role: string }>;
+        invitations: Array<{
+          id: string;
+          email: string;
+          role: string;
+          status: string;
+        }>;
       };
       const matching = wsJson.invitations.filter(
         (i) => i.email === "teammate@outliaz.test",
       );
       expect(matching).toHaveLength(1);
-      expect(matching[0].role).toBe("MEMBER");
+      expect(matching[0].role).toBe("ADMIN");
+      expect(matching[0].status).toBe("PENDING");
 
       // 4. Resend pending invitation
       const resendRes = await app.fetch(
         new Request(
-          `https://outliaz-os.oshomapraiz.workers.dev/api/workspace/invitations/${inv2Json.invitation.id}/resend`,
+          `https://outliaz-os.oshomapraiz.workers.dev/api/workspace/invitations/${inv1Json.invitation.id}/resend`,
           {
             method: "POST",
             headers: { cookie: owner.cookie },
@@ -807,10 +809,39 @@ describe("Multi-workspace auth, RBAC, and encrypted credential vault", () => {
       const resendJson = (await resendRes.json()) as { emailSent: boolean };
       expect(resendJson.emailSent).toBe(true);
 
-      // 5. Revoke pending invitation
+      // 5. Revoke pending invitation -> stays in history as REVOKED, cannot be resent, allows re-invite & DELETE
       const revokeRes = await app.fetch(
         new Request(
-          `http://localhost/api/workspace/invitations/${inv2Json.invitation.id}`,
+          `http://localhost/api/workspace/invitations/${inv1Json.invitation.id}/revoke`,
+          {
+            method: "POST",
+            headers: { cookie: owner.cookie },
+          },
+        ),
+        liveEnv,
+      );
+      expect(revokeRes.status).toBe(200);
+      const revokeJson = (await revokeRes.json()) as {
+        invitation: { status: string; revokedAt: string | null };
+      };
+      expect(revokeJson.invitation.status).toBe("REVOKED");
+      expect(revokeJson.invitation.revokedAt).toBeTruthy();
+
+      const resendRevoked = await app.fetch(
+        new Request(
+          `https://outliaz-os.oshomapraiz.workers.dev/api/workspace/invitations/${inv1Json.invitation.id}/resend`,
+          {
+            method: "POST",
+            headers: { cookie: owner.cookie },
+          },
+        ),
+        liveEnv,
+      );
+      expect(resendRevoked.status).toBe(404);
+
+      const deleteRes = await app.fetch(
+        new Request(
+          `http://localhost/api/workspace/invitations/${inv1Json.invitation.id}`,
           {
             method: "DELETE",
             headers: { cookie: owner.cookie },
@@ -818,7 +849,7 @@ describe("Multi-workspace auth, RBAC, and encrypted credential vault", () => {
         ),
         liveEnv,
       );
-      expect(revokeRes.status).toBe(200);
+      expect(deleteRes.status).toBe(200);
 
       // 6. Test all integrations endpoint (OWNER only, no secrets leaked)
       const diagRes = await app.fetch(
