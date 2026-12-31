@@ -59,5 +59,30 @@
   ],
   "vars": {
     "MOCK_PROVIDERS": "true"
+  },
+  "env": {
+    "production": {
+      "name": "outliaz-os",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "outliaz-os-db",
+          "database_id": "188af897-c741-47ef-98d2-b1030821c7e1",
+          "migrations_dir": "src/db/migrations"
+        }
+      ],
+      "workflows": [
+        {
+          "name": "sequence-workflow",
+          "binding": "SEQUENCE_WORKFLOW",
+          "class_name": "SequenceWorkflow"
+        }
+      ],
+      "vars": {
+        "MOCK_PROVIDERS": "false",
+        "BOOTSTRAP_OWNER_EMAIL": "oshomapraiz@gmail.com",
+        "SYSTEM_FROM_EMAIL": "Outliaz OS <auth@outliaz.space>"
+      }
+    }
   }
 }
